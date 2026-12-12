@@ -94,7 +94,7 @@ nav.tabs button.on{color:var(--accent)}
 .stagewrap{display:flex; justify-content:center}
 .stage{position:relative; width:min(100%, calc(52vh * 300 / 460)); aspect-ratio:300/460; background:var(--card); border:1px solid var(--line); border-radius:20px; overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none}
 .stage .bg{position:absolute; inset:0; width:100%; height:100%}
-.stage .bodyphoto{position:absolute; inset:0; width:100%; height:100%; object-fit:cover}
+.stage .bodyphoto{position:absolute; inset:0; width:100%; height:100%; object-fit:contain; object-position:center}
 .stage .face{position:absolute; left:39.333%; top:5.652%; width:21.333%; aspect-ratio:1; border-radius:50%; object-fit:cover; pointer-events:none}
 .stage .layer{position:absolute; transform:translate(-50%,-50%); pointer-events:auto; -webkit-user-drag:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,.18))}
 .stage .layer.sel{outline:2px dashed var(--accent); outline-offset:3px; border-radius:6px}
@@ -157,8 +157,9 @@ textarea.t{min-height:64px; resize:vertical}
 .mecard{background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin-bottom:12px}
 .mecard h3{font-size:18px; margin-bottom:6px}
 .facepv{width:88px; height:88px; border-radius:50%; object-fit:cover; background:var(--soft); border:1px solid var(--line)}
-.bodypv{width:70px; aspect-ratio:300/460; object-fit:cover; border-radius:10px; background:var(--soft); border:1px solid var(--line)}
+.bodypv{width:70px; aspect-ratio:300/460; object-fit:contain; border-radius:10px; background:var(--soft); border:1px solid var(--line)}
 .crop{position:relative; width:260px; height:260px; margin:0 auto; overflow:hidden; border-radius:50%; touch-action:none; background:var(--soft); border:2px solid var(--accent)}
+.crop.body{width:240px; height:368px; border-radius:14px}
 .crop img{position:absolute; left:50%; top:50%; transform-origin:center; pointer-events:none; max-width:none}
 .seg{display:inline-flex; border:1px solid var(--line); border-radius:999px; overflow:hidden}
 .seg button{border:none; background:var(--card); padding:7px 14px; font-size:14px}
@@ -201,7 +202,7 @@ const T = {
   faceH:"My face", faceP:"Shown on the figure in Style.", bodyH:"My full-body photo (optional)",
   bodyP:"Stand straight, plain wall, fitted clothes. Clothes are placed on top of this photo instead of the figure.",
   figure:"Figure", myPhoto:"My photo", choose:"Choose photo", clear:"Remove",
-  cropH:"Fit your face in the circle", zoom:"Zoom",
+  cropH:"Fit your face in the circle", zoom:"Zoom", bodyCropH:"Fit your whole body in the frame", adjust:"Adjust",
   langH:"Language", backupH:"Backup", backupP:"Everything is stored only on this phone. Make a backup before changing phone or clearing Safari.",
   exportB:"Save backup file", importB:"Restore from backup", privacyH:"Privacy",
   privacyP:"Photos and clothes never leave this device. The app does not upload anything and works offline.",
@@ -240,7 +241,7 @@ const T = {
   faceH:"我的脸", faceP:"显示在「搭配」的人形上。", bodyH:"我的全身照（可选）",
   bodyP:"站直、素色墙面、穿贴身衣服。衣服会叠在这张照片上，代替人形。",
   figure:"人形", myPhoto:"我的照片", choose:"选择照片", clear:"移除",
-  cropH:"把脸放进圆圈里", zoom:"缩放",
+  cropH:"把脸放进圆圈里", zoom:"缩放", bodyCropH:"把全身放进框里", adjust:"调整",
   langH:"语言", backupH:"备份", backupP:"所有资料只存在这部手机里。换手机或清除 Safari 前请先备份。",
   exportB:"保存备份文件", importB:"从备份恢复", privacyH:"隐私",
   privacyP:"照片和衣服绝不离开这部手机。App 不上传任何东西，离线也能用。",
@@ -414,7 +415,7 @@ async function renderOutfit(layers, scale=2){
   const W=300*scale, H=460*scale; const c=document.createElement("canvas"); c.width=W; c.height=H; const g=c.getContext("2d");
   g.fillStyle="#f3ede6"; g.fillRect(0,0,W,H);
   const body = S.kv.body, useBody = S.kv.bodyMode === "photo" && body;
-  if (useBody){ const im = await blobToImg(body); const r = Math.max(W/im.width, H/im.height); const w=im.width*r, h=im.height*r; g.drawImage(im,(W-w)/2,(H-h)/2,w,h); }
+  if (useBody){ const im = await blobToImg(body); const r = Math.min(W/im.width, H/im.height); const w=im.width*r, h=im.height*r; g.drawImage(im,(W-w)/2,(H-h)/2,w,h); }
   else {
     const svg = new Blob([`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 460" width="${W}" height="${H}"><g fill="#e3d6c6">${MANNEQUIN_PATHS}</g></svg>`], {type:"image/svg+xml"});
     g.drawImage(await blobToImg(svg), 0, 0, W, H);
@@ -798,7 +799,7 @@ async function renderMe(){
     <div class="grow"></div><button class="btn sm" id="fc">${t("choose")}</button>${S.kv.face?`<button class="btn sm ghost danger" id="fcx">${t("clear")}</button>`:""}</div></div>
   <div class="mecard"><h3>${t("bodyH")}</h3><p class="small muted" style="margin-top:0">${t("bodyP")}</p>
     <div class="row">${S.kv.body?`<img class="bodypv" src="${blobURL("body",S.kv.body)}">`:`<div class="bodypv"></div>`}<div class="grow"></div>
-    <button class="btn sm" id="bd">${t("choose")}</button>${S.kv.body?`<button class="btn sm ghost danger" id="bdx">${t("clear")}</button>`:""}</div>
+    <button class="btn sm" id="bd">${t("choose")}</button>${S.kv.body?`<button class="btn sm" id="bda">${t("adjust")}</button><button class="btn sm ghost danger" id="bdx">${t("clear")}</button>`:""}</div>
     ${S.kv.body?`<div style="margin-top:12px"><span class="seg"><button data-m="figure" class="${mode==='figure'?'on':''}">${t("figure")}</button><button data-m="photo" class="${mode==='photo'?'on':''}">${t("myPhoto")}</button></span></div>`:""}</div>
   <div class="mecard"><h3>${t("langH")}</h3><span class="seg"><button data-l="en" class="${LANG==='en'?'on':''}">English</button><button data-l="zh" class="${LANG==='zh'?'on':''}">中文</button></span></div>
   <div class="mecard"><h3>${t("backupH")}</h3><p class="small muted" style="margin-top:0">${t("backupP")}</p>
@@ -809,9 +810,13 @@ async function renderMe(){
   $("#fc").onclick = async () => { const f = await pickFile(); if (f) cropFace(f); };
   if ($("#fcx")) $("#fcx").onclick = async () => { await setKV("face", null); renderMe(); };
   $("#bd").onclick = async () => { const f = await pickFile(); if (!f) return;
-    try { const c = canvasOf(await blobToImg(f), 1400); await setKV("body", await toBlob(c, "image/jpeg", .88)); await setKV("bodyMode", "photo"); renderMe(); }
+    try { const c = canvasOf(await blobToImg(f), 1400); cropBody(c, await toBlob(c, "image/jpeg", .9), findPerson(c)); }
     catch(e){ console.error(e); toast(t("photoFail")); } };
-  if ($("#bdx")) $("#bdx").onclick = async () => { await setKV("body", null); await setKV("bodyMode", "figure"); renderMe(); };
+  if ($("#bda")) $("#bda").onclick = async () => {
+    try { const orig = S.kv.bodyOrig || S.kv.body; const c = canvasOf(await blobToImg(orig), 1400);
+      cropBody(c, orig, S.kv.bodyOrig && S.kv.bodyCrop ? S.kv.bodyCrop : null); }
+    catch(e){ console.error(e); toast(t("photoFail")); } };
+  if ($("#bdx")) $("#bdx").onclick = async () => { await setKV("body", null); await setKV("bodyOrig", null); await setKV("bodyCrop", null); await setKV("bodyMode", "figure"); renderMe(); };
   $$("[data-m]").forEach(b => b.onclick = async () => { await setKV("bodyMode", b.dataset.m); renderMe(); });
   $$("[data-l]").forEach(b => b.onclick = () => { LANG = b.dataset.l; localStorage.setItem("wd_lang", LANG); render(); });
   $("#ex").onclick = exportBackup; $("#im").onclick = importBackup;
@@ -843,6 +848,55 @@ function cropFace(file){
       catch(e){ console.error(e); toast(t("photoFail")); }
     };
   } catch(e){ console.error(e); toast(t("photoFail")); } }).catch(e => { console.error(e); toast(t("photoFail")); });
+}
+
+// Find the person on a plain background: flood-fill the background from the edges (like removeBackground)
+// and take the box around what is left, plus a small margin. Returns {x0,y0,x1,y1} in src pixels, or null.
+function findPerson(src){
+  const small = canvasOf(src, 400), k = src.width / small.width;
+  let r = null; for (const tol of [28, 20, 13]) { r = removeBackground(small, tol); if (r.ok) break; }
+  if (!r || !r.ok) return null;
+  const w = small.width, h = small.height, d = r.canvas.getContext("2d").getImageData(0,0,w,h).data;
+  let x0=w, y0=h, x1=-1, y1=-1;
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (d[(y*w+x)*4+3] > 200){ if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y; }
+  if (x1 < 0) return null;
+  const m = Math.round(Math.max(x1-x0, y1-y0) * .05) + 2;
+  return { x0: Math.max(0,(x0-m)*k), y0: Math.max(0,(y0-m)*k), x1: Math.min(src.width,(x1+1+m)*k), y1: Math.min(src.height,(y1+1+m)*k) };
+}
+// Crop sheet for the body photo: 300:460 frame, drag + pinch/slider zoom. Zoomed fully out = whole photo.
+// Saves the visible part as "body" (JPEG, as before); the full photo and the box are kept so it can be re-adjusted.
+function cropBody(src, origBlob, box){
+  const FW = 240, FH = 368, w = src.width, h = src.height, base = Math.min(FW/w, FH/h), ZMAX = 6;
+  let z = 1, ox = 0, oy = 0;
+  if (box){ const bw = box.x1-box.x0, bh = box.y1-box.y0; const s = Math.min(FW/bw, FH/bh);
+    z = Math.min(ZMAX, Math.max(1, s/base)); const s2 = base*z; ox = (w/2 - (box.x0+box.x1)/2)*s2; oy = (h/2 - (box.y0+box.y1)/2)*s2; }
+  const sh = openSheet(`<h2>${t("bodyCropH")}</h2><div class="crop body" id="cr"></div>
+    <div class="row" style="margin:14px 0"><span class="small muted">${t("zoom")}</span><input type="range" id="zm" min="100" max="${ZMAX*100}" value="${Math.round(z*100)}" class="grow"></div>
+    <div class="actions"><button class="btn" id="cx">${t("cancel")}</button><button class="btn primary" id="ok">${t("save")}</button></div>`);
+  const cr = $("#cr", sh); src.style.position="absolute"; src.style.left="50%"; src.style.top="50%"; src.style.pointerEvents="none"; src.style.maxWidth="none"; cr.appendChild(src);
+  const clamp = () => { const s = base*z; const mx = Math.max(0,(w*s - FW)/2), my = Math.max(0,(h*s - FH)/2); ox=Math.max(-mx,Math.min(mx,ox)); oy=Math.max(-my,Math.min(my,oy)); };
+  const draw = () => { clamp(); const s=base*z; src.style.width = w*s+"px"; src.style.height = h*s+"px"; src.style.transform = `translate(calc(-50% + ${ox}px), calc(-50% + ${oy}px))`; };
+  draw();
+  const pts = new Map(); let b0=null;
+  const snap = () => { const a=[...pts.values()]; b0 = {ox,oy,z, c: a.length>1?{x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}:{...a[0]}, d: a.length>1?Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y):0}; };
+  cr.addEventListener("pointerdown", e => { pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); cr.setPointerCapture(e.pointerId); snap(); });
+  cr.addEventListener("pointermove", e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId,{x:e.clientX,y:e.clientY}); const a=[...pts.values()];
+    const c = a.length>1?{x:(a[0].x+a[1].x)/2,y:(a[0].y+a[1].y)/2}:a[0]; ox = b0.ox + c.x-b0.c.x; oy = b0.oy + c.y-b0.c.y;
+    if (a.length>1 && b0.d){ z = Math.min(ZMAX, Math.max(1, b0.z * Math.hypot(a[0].x-a[1].x,a[0].y-a[1].y)/b0.d)); $("#zm",sh).value = z*100; } draw(); });
+  const up = e => { pts.delete(e.pointerId); if (pts.size) snap(); }; cr.addEventListener("pointerup", up); cr.addEventListener("pointercancel", up);
+  $("#zm", sh).oninput = e => { z = e.target.value/100; draw(); };
+  $("#cx", sh).onclick = closeSheet;
+  $("#ok", sh).onclick = async () => {
+    try {
+      const s = base*z;   // visible part of the photo, in photo pixels
+      const x0 = Math.max(0, w/2 + (-FW/2 - ox)/s), x1 = Math.min(w, w/2 + (FW/2 - ox)/s);
+      const y0 = Math.max(0, h/2 + (-FH/2 - oy)/s), y1 = Math.min(h, h/2 + (FH/2 - oy)/s);
+      const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(x1-x0)); c.height = Math.max(1, Math.round(y1-y0));
+      c.getContext("2d").drawImage(src, x0, y0, x1-x0, y1-y0, 0, 0, c.width, c.height);
+      await setKV("body", await toBlob(c, "image/jpeg", .88)); await setKV("bodyOrig", origBlob);
+      await setKV("bodyCrop", {x0, y0, x1, y1}); await setKV("bodyMode", "photo"); closeSheet(); renderMe();
+    } catch(e){ console.error(e); toast(t("photoFail")); }
+  };
 }
 
 // ---------- backup ----------
