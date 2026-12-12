@@ -169,6 +169,28 @@ textarea.t{min-height:64px; resize:vertical}
 .seg{display:inline-flex; border:1px solid var(--line); border-radius:999px; overflow:hidden}
 .seg button{border:none; background:var(--card); padding:7px 14px; font-size:14px}
 .seg button.on{background:var(--ink); color:var(--bg)}
+
+/* shuffle */
+.viewsw{gap:8px; align-items:center}
+.shmode{display:flex; justify-content:center; margin:0 0 10px}
+.shrows{--rh:clamp(78px, 14.5vh, 136px)}
+.shrow{display:flex; align-items:center; gap:6px; margin-bottom:8px}
+.shside{flex:none; width:48px; display:flex; flex-direction:column; align-items:center; gap:4px; font-size:11px; color:var(--muted); text-align:center; line-height:1.2}
+.lock{width:38px; height:38px; border-radius:50%; border:1px solid var(--line); background:var(--card); color:var(--muted); display:flex; align-items:center; justify-content:center; padding:0}
+.lock svg{width:18px; height:18px}
+.lock.on{background:var(--accent); border-color:var(--accent); color:var(--accent-ink)}
+.shtrack{position:relative; flex:1; min-width:0; display:flex; gap:10px; overflow-x:auto; scroll-snap-type:x mandatory; scrollbar-width:none; padding:2px 0; -webkit-overflow-scrolling:touch}
+.shtrack::-webkit-scrollbar{display:none}
+.shtrack::before, .shtrack::after{content:""; flex:0 0 calc(27% - 10px)}
+.shslide{flex:0 0 46%; height:var(--rh); scroll-snap-align:center; scroll-snap-stop:always; border:1px solid var(--line); background:var(--card); border-radius:14px; padding:6px; display:flex; align-items:center; justify-content:center; opacity:.45; transform:scale(.9); transition:opacity .15s, transform .15s}
+.shslide.cur{opacity:1; transform:none}
+.shrow.locked .shslide.cur{border:2px solid var(--accent)}
+.shslide img{max-width:100%; max-height:100%; object-fit:contain; pointer-events:none; -webkit-user-drag:none}
+.shslide.none{border-style:dashed; background:transparent; color:var(--muted); font-size:13px; text-align:center}
+.shrow.tall .shslide{height:calc(var(--rh) * 2 + 8px)}
+.shrow.short .shslide{height:calc(var(--rh) * .8)}
+.shbar{display:flex; gap:10px; margin:12px auto 4px; max-width:520px}
+.shbar .btn{flex:1; padding:12px}
 </style>
 </head>
 <body>
@@ -223,7 +245,11 @@ const T = {
   vNone:"Add clothes to see colour advice", saveNew:"Save as new", replaceDay:"Added to %d",
   confirmLeave:"Start a new look? Unsaved changes will be lost.", yes:"Yes",
   tripDel:"Delete this trip?", lookDel:"Delete this look?", itemDel:"Delete this item? It is also removed from looks.",
-  dates:"Dates", items:"items", wornTrip:"worn %n×"
+  dates:"Dates", items:"items", wornTrip:"worn %n×",
+  shuffle:"Shuffle", shuffleBtn:"Shuffle", openInStyle:"Open in Style", separates:"Top + bottom", dressMode:"Dress",
+  noOuter:"No outerwear", lockIt:"Keep this piece when shuffling", shuffleHint:"Swipe a row to change it · tap the lock to keep a piece",
+  shuffleEmptyH:"Nothing to shuffle yet", shuffleEmptyP:"Add some tops and bottoms, or dresses, in <b>Closet</b> to start mixing outfits.",
+  openedHint:"Tap Save look to keep this outfit"
  },
  zh:{
   closet:"衣橱", style:"搭配", looks:"造型", trips:"旅行", me:"我的",
@@ -263,7 +289,11 @@ const T = {
   vNone:"加衣服后显示配色建议", saveNew:"另存为新造型", replaceDay:"已加入 %d",
   confirmLeave:"新建造型？未保存的修改会丢失。", yes:"是",
   tripDel:"删除这个旅行？", lookDel:"删除这个造型？", itemDel:"删除这件单品？它也会从造型中移除。",
-  dates:"日期", items:"件", wornTrip:"穿 %n 次"
+  dates:"日期", items:"件", wornTrip:"穿 %n 次",
+  shuffle:"随机搭配", shuffleBtn:"换一套", openInStyle:"在搭配中打开", separates:"上衣 + 下装", dressMode:"连衣裙",
+  noOuter:"不穿外套", lockIt:"换搭配时保留这件", shuffleHint:"左右滑动换单品 · 点锁头保留这件",
+  shuffleEmptyH:"还没有可以搭配的衣服", shuffleEmptyP:"先在<b>衣橱</b>里添加上衣和下装，或连衣裙，就能开始随机搭配。",
+  openedHint:"点「保存造型」保存这套"
  }
 };
 let LANG = localStorage.getItem("wd_lang") || ((navigator.language||"").startsWith("zh") ? "zh" : "en");
@@ -522,14 +552,14 @@ const ICONS = {
 };
 function renderTabs(){
   $("#tabs").innerHTML = ["closet","style","looks","trips","me"].map(v =>
-    `<button data-v="${v}" class="${S.view===v || (S.view==='trip'&&v==='trips') ? 'on':''}"><svg viewBox="0 0 24 24">${ICONS[v]}</svg>${t(v)}</button>`).join("");
+    `<button data-v="${v}" class="${S.view===v || (S.view==='trip'&&v==='trips') || (S.view==='shuffle'&&v==='style') ? 'on':''}"><svg viewBox="0 0 24 24">${ICONS[v]}</svg>${t(v)}</button>`).join("");
 }
 $("#tabs").addEventListener("click", e => { const b = e.target.closest("button"); if (b) go(b.dataset.v); });
 function go(v){ S.view = v; window.scrollTo(0,0); render(); }
 function render(){
   renderTabs(); document.documentElement.lang = LANG === "zh" ? "zh-Hans" : "en";
   const fab = $(".fab"); if (fab) fab.remove();
-  ({closet:renderCloset, style:renderStyle, looks:renderLooks, trips:renderTrips, trip:renderTrip, me:renderMe})[S.view]();
+  ({closet:renderCloset, style:renderStyle, looks:renderLooks, trips:renderTrips, trip:renderTrip, shuffle:renderShuffle, me:renderMe})[S.view]();
 }
 function setHeader(title, actionsHTML=""){ $("#title").textContent = title; $("#hdr").innerHTML = actionsHTML; }
 
@@ -776,7 +806,7 @@ function renderStyle(){
   const cats = CATS.filter(c => S.items.some(i => i.cat === c));
   if (cats.length && !cats.includes(S.pickCat)) S.pickCat = cats[0];
   $("#main").innerHTML = `
-    <div class="viewsw"><div class="seg" id="vsw"><button data-vw="body" class="${coll?'':'on'}">${t("viewBody")}</button><button data-vw="collage" class="${coll?'on':''}">${t("viewCollage")}</button></div></div>
+    <div class="viewsw"><div class="seg" id="vsw"><button data-vw="body" class="${coll?'':'on'}">${t("viewBody")}</button><button data-vw="collage" class="${coll?'on':''}">${t("viewCollage")}</button></div>${S.items.some(i => SHUF_MAIN.has(i.cat)) ? `<button class="btn sm" id="goshuf">🔀 ${t("shuffle")}</button>` : ""}</div>
     <div class="stagewrap"><div class="stage ${coll?'collage':''}" id="stage">${bgHTML}<div id="layers"></div>${B.layers.length?"":`<div class="hint">${t(coll?"collageHint":"stageHint")}</div>`}</div></div>
     <div class="tools" id="tools"></div>
     <div class="verdict" id="verdict"></div>
@@ -787,6 +817,7 @@ function renderStyle(){
   if ($("#gocloset")) $("#gocloset").onclick = () => { go("closet"); openItemSheet(); };
   $("#new").onclick = async () => { if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return; S.b = {id:null,name:"",layers:[],sel:-1,dirty:false}; renderStyle(); };
   $("#savelook").onclick = saveLookSheet;
+  if ($("#goshuf")) $("#goshuf").onclick = () => go("shuffle");
   $$("[data-vw]").forEach(b => b.onclick = async () => { const v = b.dataset.vw; if ((v === "collage") === collageOn()) return;
     await setKV("styleView", v === "collage" ? "collage" : null); S.b.sel = -1; renderStyle(); });
   if (coll) attachCollageTaps($("#stage")); else attachStageGestures($("#stage"));
@@ -829,8 +860,11 @@ function drawTools(){
 }
 function refreshSaveBtn(){ const b=$("#savelook"); if (b) b.disabled = !S.b.layers.length; }
 function drawVerdict(){
-  const el = $("#verdict"); if (!el) return; const cols = outfitColours(S.b.layers); const v = colourVerdict(cols);
-  el.innerHTML = `<span class="sw">${[...new Set(cols)].map(c=>`<i style="background:${colourHex(c)}"></i>`).join("")}</span>
+  const el = $("#verdict"); if (!el) return; el.innerHTML = verdictHTML(outfitColours(S.b.layers));
+}
+function verdictHTML(cols){
+  const v = colourVerdict(cols);
+  return `<span class="sw">${[...new Set(cols)].map(c=>`<i style="background:${colourHex(c)}"></i>`).join("")}</span>
     <span style="color:${v.ok===false?'var(--warn)':v.ok?'var(--good)':'var(--muted)'}">${v.ok===false?"⚠︎ ":v.ok?"✓ ":""}${t(v.key)}</span>`;
 }
 function drawStrip(){
@@ -891,6 +925,94 @@ function saveLookSheet(){
   if ($("#asnew", sh)) $("#asnew", sh).onclick = () => doSave(true);
   if ($("#cx", sh)) $("#cx", sh).onclick = closeSheet;
   setTimeout(() => $("#ln", sh).focus(), 250);
+}
+
+
+// ---------- SHUFFLE (swipe rows of pieces to mix new outfits; nothing stored, it hands the mix to Style) ----------
+const SHUF_MAIN = new Set(["top","bottom","dress"]);
+const LOCK_SVG = on => `<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="${on?"M8 11V8a4 4 0 0 1 8 0v3":"M8 11V8a4 4 0 0 1 7.7-1.5"}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+function shOpts(c){ const ids = S.items.filter(i => i.cat === c).map(i => i.id); return c === "outer" ? ["", ...ids] : ids; }
+function shRows(){ const sh = S.sh, has = c => S.items.some(i => i.cat === c);
+  const mid = sh.mode === "dress" ? ["dress"] : ["top","bottom"].filter(has);
+  return [...(has("outer") ? ["outer"] : []), ...mid, ...(has("shoes") ? ["shoes"] : [])]; }
+function shColours(pick, rows){ return rows.map(c => itemById(pick[c])?.colour).filter(Boolean); }
+function shState(){
+  const has = c => S.items.some(i => i.cat === c), sep = has("top") || has("bottom");
+  if (!S.sh) S.sh = { mode: sep ? "sep" : "dress", pick:{}, lock:{} };
+  const sh = S.sh;
+  if (sh.mode === "dress" && !has("dress")) sh.mode = "sep";
+  if (sh.mode === "sep" && !sep) sh.mode = "dress";
+  let fresh = false;
+  for (const c of shRows()){ const o = shOpts(c); if (!o.includes(sh.pick[c])){ sh.pick[c] = c === "outer" ? "" : o[0]; sh.lock[c] = false; fresh = true; } }
+  return fresh;
+}
+// Random piece for each unlocked row; tries a few mixes and keeps one the colour check likes, and not the same as now
+function shuffleMix(){
+  const sh = S.sh, rows = shRows(), free = rows.filter(c => !sh.lock[c]); if (!free.length) return false;
+  const now = rows.map(c => sh.pick[c]).join("|"); let best = null, bestScore = -1;
+  for (let k = 0; k < 80; k++){
+    const p = {...sh.pick};
+    for (const c of free){ const o = shOpts(c); p[c] = c === "outer" && Math.random() < .5 ? "" : o[Math.random()*o.length|0]; }
+    const v = colourVerdict(shColours(p, rows));
+    const score = (v.ok === false ? 0 : 2) + (rows.map(c => p[c]).join("|") !== now ? 1 : 0);
+    if (score > bestScore){ best = p; bestScore = score; } if (score === 3) break;
+  }
+  sh.pick = best; return true;
+}
+function renderShuffle(){
+  setHeader(t("shuffle"), `<button class="iconbtn" id="back">‹ ${t("style")}</button>`);
+  $("#back").onclick = () => go("style");
+  const has = c => S.items.some(i => i.cat === c);
+  if (!S.items.some(i => SHUF_MAIN.has(i.cat))){
+    $("#main").innerHTML = `<div class="empty"><h2>${t("shuffleEmptyH")}</h2><p>${t("shuffleEmptyP")}</p><button class="btn primary" id="gocloset">${t("add")}</button></div>`;
+    $("#gocloset").onclick = () => { go("closet"); openItemSheet(); }; return;
+  }
+  if (shState()) shuffleMix();
+  const sh = S.sh, rows = shRows(), both = has("dress") && (has("top") || has("bottom"));
+  const slide = (c, id) => { if (!id) return `<button class="shslide none" data-id="">${t("noOuter")}</button>`;
+    const it = itemById(id); return `<button class="shslide" data-id="${id}"><img src="${blobURL("t"+id, it.thumb)}" alt="${esc(it.name||"")}"></button>`; };
+  $("#main").innerHTML = `
+    ${both ? `<div class="shmode"><div class="seg" id="shm"><button data-m="sep" class="${sh.mode==="sep"?"on":""}">${t("separates")}</button><button data-m="dress" class="${sh.mode==="dress"?"on":""}">${t("dressMode")}</button></div></div>` : ""}
+    <div class="shrows">${rows.map(c => `<div class="shrow ${sh.lock[c]?"locked":""} ${c==="dress"?"tall":c==="shoes"?"short":""}" data-c="${c}">
+      <div class="shside"><button class="lock ${sh.lock[c]?"on":""}" data-lock="${c}" aria-label="${t("lockIt")}" aria-pressed="${!!sh.lock[c]}">${LOCK_SVG(!!sh.lock[c])}</button>${t(c)}</div>
+      <div class="shtrack" data-c="${c}">${shOpts(c).map(id => slide(c, id)).join("")}</div></div>`).join("")}</div>
+    <div class="verdict" id="shv"></div>
+    <div class="shbar"><button class="btn" id="shopen">${t("openInStyle")}</button><button class="btn primary" id="shgo">🔀 ${t("shuffleBtn")}</button></div>
+    <p class="small muted" style="text-align:center;margin:8px 0 0">${t("shuffleHint")}</p>`;
+  drawShVerdict();
+  $$(".shtrack").forEach(tr => {
+    shScrollTo(tr, false);
+    tr.addEventListener("scroll", () => { if (tr._raf) return; tr._raf = requestAnimationFrame(() => { tr._raf = 0; shSync(tr); }); }, {passive:true});
+    tr.addEventListener("click", e => { const s = e.target.closest(".shslide"); if (!s) return; sh.pick[tr.dataset.c] = s.dataset.id; shScrollTo(tr, true); drawShVerdict(); });
+  });
+  $$("[data-lock]").forEach(b => b.onclick = () => { const c = b.dataset.lock; sh.lock[c] = !sh.lock[c];
+    b.classList.toggle("on", sh.lock[c]); b.setAttribute("aria-pressed", sh.lock[c]); b.innerHTML = LOCK_SVG(sh.lock[c]); b.closest(".shrow").classList.toggle("locked", sh.lock[c]); });
+  $$("[data-m]").forEach(b => b.onclick = () => { if (sh.mode === b.dataset.m) return; sh.mode = b.dataset.m; renderShuffle(); });
+  $("#shgo").onclick = () => { if (!shuffleMix()) return; $$(".shtrack").forEach(tr => shScrollTo(tr, true)); drawShVerdict(); };
+  $("#shopen").onclick = shOpenInStyle;
+}
+function shScrollTo(tr, smooth){
+  const s = $$(".shslide", tr).find(x => x.dataset.id === (S.sh.pick[tr.dataset.c] || "")); if (!s) return;
+  tr._target = s; $$(".shslide", tr).forEach(x => x.classList.toggle("cur", x === s));
+  const left = s.offsetLeft - (tr.clientWidth - s.offsetWidth)/2;
+  if (smooth && tr.scrollTo) tr.scrollTo({left, behavior:"smooth"}); else tr.scrollLeft = left;
+  clearTimeout(tr._tt); tr._tt = setTimeout(() => { tr._target = null; shSync(tr); }, smooth ? 900 : 60);
+}
+// After a swipe settles, the piece in the middle of the row is the one picked
+function shSync(tr){
+  if (tr._target) return; // moving there on purpose (shuffle or tap)
+  const slides = $$(".shslide", tr); if (!slides.length) return; const mid = tr.scrollLeft + tr.clientWidth/2;
+  let best = slides[0], bd = Infinity; for (const s of slides){ const d = Math.abs(s.offsetLeft + s.offsetWidth/2 - mid); if (d < bd){ bd = d; best = s; } }
+  slides.forEach(s => s.classList.toggle("cur", s === best));
+  const c = tr.dataset.c; if (S.sh.pick[c] !== best.dataset.id){ S.sh.pick[c] = best.dataset.id; drawShVerdict(); }
+}
+function drawShVerdict(){ const el = $("#shv"); if (el) el.innerHTML = verdictHTML(shColours(S.sh.pick, shRows())); }
+async function shOpenInStyle(){
+  const B = S.b; if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return;
+  S.b = {id:null, name:"", layers:[], sel:-1, dirty:true};
+  const rows = shRows(), order = ["shoes","bottom","dress","top","outer"];
+  for (const c of order) if (rows.includes(c)){ const it = itemById(S.sh.pick[c]); if (it) addToOutfit(it); }
+  S.b.sel = -1; go("style"); toast(t("openedHint"));
 }
 
 // ---------- LOOKS ----------
