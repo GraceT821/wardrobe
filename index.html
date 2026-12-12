@@ -207,6 +207,7 @@ const T = {
   privacyP:"Photos and clothes never leave this device. The app does not upload anything and works offline.",
   wipe:"Delete everything", wipeQ:"Delete all clothes, looks, trips and photos from this phone?", sure:"Yes, delete",
   restoreQ:"Replace everything on this phone with the backup?", restored:"Backup restored", storage:"Storage used",
+  photoFail:"Couldn't open that photo. Please try another one.",
   pasteFail:"No cut-out in the clipboard. In Photos: hold the clothing → Copy, then try again.",
   bgNotFound:"Couldn't find a plain background — kept the photo as is.",
   v0:"All neutrals — classic and always safe", v1:"Neutrals plus one colour — easy and polished",
@@ -245,6 +246,7 @@ const T = {
   privacyP:"照片和衣服绝不离开这部手机。App 不上传任何东西，离线也能用。",
   wipe:"删除全部资料", wipeQ:"从这部手机删除所有衣服、造型、旅行和照片？", sure:"确定删除",
   restoreQ:"用备份替换这部手机上的所有资料？", restored:"已恢复备份", storage:"已用空间",
+  photoFail:"无法打开这张照片，请换一张试试。",
   pasteFail:"剪贴板里没有抠图。在「照片」里长按衣服 → 拷贝，再试一次。",
   bgNotFound:"找不到纯色背景，已保留原图。",
   v0:"全是中性色——经典，怎么穿都不会错", v1:"中性色加一个颜色——简单又精致",
@@ -441,8 +443,13 @@ function ask(q, yes=t("yes"), danger=false){
     sh.addEventListener("click", e => { const a = e.target.dataset.a; if (a){ closeSheet(); res(a==="y"); } }); });
 }
 function pickFile(accept="image/*"){
+  // iOS home-screen apps ignore click() on a detached input, so put it in the page (hidden) first
   return new Promise(res => { const i=document.createElement("input"); i.type="file"; i.accept=accept;
-    i.onchange = () => res(i.files[0] || null); i.click(); });
+    i.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0";
+    let done = false; const finish = f => { if (done) return; done = true; i.remove(); res(f); };
+    i.addEventListener("change", () => finish(i.files[0] || null));
+    i.addEventListener("cancel", () => finish(null));
+    document.body.appendChild(i); i.click(); });
 }
 
 // ---------- navigation ----------
@@ -527,8 +534,10 @@ function openItemSheet(item){
     if (!st.userColour){ const dc = dominantColour(st.out.getContext("2d"), st.out.width, st.out.height); st.colour = dc.name; st.hex = dc.hex; setColourUI(); }
   };
   const takeImage = async blob => {
-    const im = await blobToImg(blob); st.src = canvasOf(im); st.wasTransparent = hasTransparency(st.src); st.changedImg = true;
-    $("#bgopt", sh).style.display = st.wasTransparent ? "none" : "block"; process();
+    try {
+      const im = await blobToImg(blob); st.src = canvasOf(im); st.wasTransparent = hasTransparency(st.src); st.changedImg = true;
+      $("#bgopt", sh).style.display = st.wasTransparent ? "none" : "block"; process();
+    } catch(e){ console.error(e); toast(t("photoFail")); }
   };
   let tmr; $("#tol", sh).oninput = e => { st.tol = +e.target.value; clearTimeout(tmr); tmr = setTimeout(process, 120); };
   $("#rb", sh).onchange = e => { st.removeBg = e.target.checked; process(); };
@@ -799,7 +808,9 @@ async function renderMe(){
     <button class="btn sm ghost danger" id="wipe" style="margin-top:12px">${t("wipe")}</button></div>`;
   $("#fc").onclick = async () => { const f = await pickFile(); if (f) cropFace(f); };
   if ($("#fcx")) $("#fcx").onclick = async () => { await setKV("face", null); renderMe(); };
-  $("#bd").onclick = async () => { const f = await pickFile(); if (!f) return; const c = canvasOf(await blobToImg(f), 1400); await setKV("body", await toBlob(c, "image/jpeg", .88)); await setKV("bodyMode", "photo"); renderMe(); };
+  $("#bd").onclick = async () => { const f = await pickFile(); if (!f) return;
+    try { const c = canvasOf(await blobToImg(f), 1400); await setKV("body", await toBlob(c, "image/jpeg", .88)); await setKV("bodyMode", "photo"); renderMe(); }
+    catch(e){ console.error(e); toast(t("photoFail")); } };
   if ($("#bdx")) $("#bdx").onclick = async () => { await setKV("body", null); await setKV("bodyMode", "figure"); renderMe(); };
   $$("[data-m]").forEach(b => b.onclick = async () => { await setKV("bodyMode", b.dataset.m); renderMe(); });
   $$("[data-l]").forEach(b => b.onclick = () => { LANG = b.dataset.l; localStorage.setItem("wd_lang", LANG); render(); });
@@ -807,7 +818,7 @@ async function renderMe(){
   $("#wipe").onclick = async () => { if (!await ask(t("wipeQ"), t("sure"), true)) return; for (const s of STORES) await dbClear(s); await loadAll(); S.b={id:null,name:"",layers:[],sel:-1,dirty:false}; toast(t("deleted")); render(); };
 }
 function cropFace(file){
-  blobToImg(file).then(im => {
+  blobToImg(file).then(im => { try {
     const src = canvasOf(im, 1200); const V = 260; const base = V / Math.min(src.width, src.height); let z = 1, ox = 0, oy = 0;
     const sh = openSheet(`<h2>${t("cropH")}</h2><div class="crop" id="cr"></div>
       <div class="row" style="margin:14px 0"><span class="small muted">${t("zoom")}</span><input type="range" id="zm" min="100" max="400" value="100" class="grow"></div>
@@ -828,9 +839,10 @@ function cropFace(file){
     $("#ok", sh).onclick = async () => {
       const s = base*z, O = 400, k = O/V; const c = document.createElement("canvas"); c.width=O; c.height=O; const g = c.getContext("2d");
       const dw = src.width*s*k, dh = src.height*s*k; g.drawImage(src, O/2 - dw/2 + ox*k, O/2 - dh/2 + oy*k, dw, dh);
-      await setKV("face", await toBlob(c, "image/jpeg", .9)); closeSheet(); renderMe();
+      try { await setKV("face", await toBlob(c, "image/jpeg", .9)); closeSheet(); renderMe(); }
+      catch(e){ console.error(e); toast(t("photoFail")); }
     };
-  });
+  } catch(e){ console.error(e); toast(t("photoFail")); } }).catch(e => { console.error(e); toast(t("photoFail")); });
 }
 
 // ---------- backup ----------
