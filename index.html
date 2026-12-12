@@ -98,6 +98,7 @@ nav.tabs button.on{color:var(--accent)}
 .stage .face{position:absolute; left:39.333%; top:5.652%; width:21.333%; aspect-ratio:1; border-radius:50%; object-fit:cover; pointer-events:none}
 .stage .layer{position:absolute; transform:translate(-50%,-50%); pointer-events:auto; -webkit-user-drag:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,.18))}
 .stage .layer.sel{outline:2px dashed var(--accent); outline-offset:3px; border-radius:6px}
+.stage .layer.placing{opacity:0}
 .stage .hint{position:absolute; left:0; right:0; bottom:10px; text-align:center; font-size:13px; color:var(--muted); pointer-events:none}
 .tools{display:flex; gap:8px; align-items:center; justify-content:center; margin:10px 0 2px; min-height:38px; flex-wrap:wrap}
 .tools input[type=range]{width:120px}
@@ -558,6 +559,7 @@ function openItemSheet(item){
     await dbDel("items", item.id); S.items = S.items.filter(i => i.id !== item.id);
     for (const o of S.outfits) if (o.layers.some(l => l.itemId === item.id)){ o.layers = o.layers.filter(l => l.itemId !== item.id); o.thumb = await toBlob(await renderOutfit(o.layers, 1.4), "image/jpeg", .85); await dbPut("outfits", o); }
     S.b.layers = S.b.layers.filter(l => l.itemId !== item.id);
+    if (S.kv.bodyFits && S.kv.bodyFits[item.id]){ const m = {...S.kv.bodyFits}; delete m[item.id]; await setKV("bodyFits", m); }
     closeSheet(); toast(t("deleted")); render();
   };
   if ($("#try", sh)) $("#try", sh).onclick = () => { closeSheet(); addToOutfit(item); go("style"); };
@@ -573,6 +575,102 @@ function openItemSheet(item){
   };
 }
 
+// ---------- fitting clothes to the body photo ----------
+const usingBody = () => S.kv.bodyMode === "photo" && !!S.kv.body;
+// Where the person is in the body photo, as fractions of the photo: head top, feet, centre line and shoulder width.
+// Worked out once per body photo and kept in kv "bodyFit" (dropped when the photo changes).
+function measureBody(img){
+  const iw = img.naturalWidth||img.width, ih = img.naturalHeight||img.height, ar = iw/ih;
+  const fallback = {top:.03, bot:.97, cx:.5, sw:Math.min(.9, .22*.94*ih/iw), ar};
+  try {
+    const small = canvasOf(img, 320), w = small.width, h = small.height;
+    let r = null; for (const tol of [28, 20, 13]) { r = removeBackground(small, tol); if (r.ok) break; }
+    if (!r || !r.ok) return fallback;
+    const d = r.canvas.getContext("2d").getImageData(0,0,w,h).data;
+    const cnt = new Array(h).fill(0), mn = new Array(h).fill(w), mx = new Array(h).fill(-1);
+    for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (d[(y*w+x)*4+3] > 200){ cnt[y]++; if (x<mn[y]) mn[y]=x; if (x>mx[y]) mx[y]=x; }
+    const minCnt = Math.max(2, w*.02);
+    const y0 = cnt.findIndex(c => c >= minCnt); if (y0 < 0) return fallback;
+    // a floor that didn't come away with the wall fills whole rows at the bottom: the feet are then at the bottom edge
+    const nb = Math.max(2, Math.round(h*.03)); let fl = 0; for (let y=h-nb;y<h;y++) fl += cnt[y];
+    let y1; if (fl/nb > w*.8) y1 = h*.985; else { y1 = h-1; while (y1 > y0 && cnt[y1] < minCnt) y1--; y1++; }
+    const H = y1 - y0; if (H < h*.35) return fallback;
+    const rows = (a, b) => { const out = []; for (let y=Math.round(y0+a*H); y<=Math.min(h-1, Math.round(y0+b*H)); y++) if (cnt[y] >= minCnt && mx[y]-mn[y] < w*.9) out.push(y); return out; };
+    const mid = rows(.04, .45); if (!mid.length) return fallback;
+    const cx = mid.reduce((s,y) => s + (mn[y]+mx[y])/2, 0) / mid.length;
+    const shw = rows(.17, .21).map(y => mx[y]-mn[y]+1).sort((a,b) => a-b);
+    const sw = Math.max(H*.20, Math.min(H*.24, shw.length ? shw[shw.length>>1] : H*.22)); // the cut-out can include arms, hair or wall, so keep it near usual proportions
+    return {top:y0/h, bot:y1/h, cx:cx/w, sw:sw/w, ar};
+  } catch(e){ console.error(e); return fallback; }
+}
+const bodySig = () => S.kv.body ? S.kv.body.size + ":" + (S.kv.body.type||"") : "";
+const cachedBodyFit = () => { const f = S.kv.bodyFit; return f && f.sig === bodySig() ? f : null; };
+let bodyFitJob = null;
+function getBodyFit(){
+  const f = cachedBodyFit(); if (f) return Promise.resolve(f);
+  if (!S.kv.body) return Promise.resolve(null);
+  if (!bodyFitJob) bodyFitJob = (async () => {
+    try { const sig = bodySig(); const m = {...measureBody(await blobToImg(S.kv.body)), sig}; if (sig === bodySig()) await setKV("bodyFit", m); return m; }
+    finally { bodyFitJob = null; } })();
+  return bodyFitJob;
+}
+// The person in stage units (300×460), allowing for the empty bands of a photo shown with "contain"
+function personOnStage(f){
+  const r = Math.min(300/f.ar, 460), dw = f.ar*r, dh = r, ox = (300-dw)/2, oy = (460-dh)/2;
+  return { cx: ox + f.cx*dw, top: oy + f.top*dh, H: (f.bot-f.top)*dh, S: f.sw*dw };
+}
+// Visible part of a clothing photo (fractions of the photo), skipping empty margins and stray specks
+const contentBoxes = new Map();
+async function contentBox(it){
+  const k = it.id + ":" + ((it.thumb||it.img)?.size||0); if (contentBoxes.has(k)) return contentBoxes.get(k);
+  const c = canvasOf(await blobToImg(it.thumb || it.img), 240), w = c.width, h = c.height;
+  const d = c.getContext("2d").getImageData(0,0,w,h).data; const cc = new Array(w).fill(0), rc = new Array(h).fill(0);
+  for (let y=0;y<h;y++) for (let x=0;x<w;x++) if (d[(y*w+x)*4+3] > 100){ cc[x]++; rc[y]++; }
+  const first = (a, m) => a.findIndex(v => v >= m), last = (a, m) => { for (let i=a.length-1;i>=0;i--) if (a[i] >= m) return i; return -1; };
+  const mc = Math.max(1, h*.015), mr = Math.max(1, w*.015);
+  const x0 = first(cc,mc), x1 = last(cc,mc), y0 = first(rc,mr), y1 = last(rc,mr);
+  const b = x0 >= 0 && x1 > x0 && y1 > y0 ? {x0:x0/w, x1:(x1+1)/w, y0:y0/h, y1:(y1+1)/h, ar:w/h} : {x0:0, x1:1, y0:0, y1:1, ar:w/h};
+  contentBoxes.set(k, b); return b;
+}
+// Where each kind of item goes on the person: H = height (head top to feet), S = shoulder width.
+// Tops, jackets and dresses run from the shoulders down and are kept wide enough to cover the torso.
+const FIT = { top:{from:.155, to:.48, min:1.15, max:1.45}, outer:{from:.145, to:.55, min:1.3, max:1.65}, dress:{from:.155, to:.72, min:1.1, max:1.9} };
+function bodyPlacement(it, P, b){
+  const car = (b.x1-b.x0)*b.ar/(b.y1-b.y0); // width ÷ height of the garment itself
+  const {cx, top, H, S:sw} = P, f = FIT[it.cat]; let w, cy, x = cx;
+  if (f){ w = Math.max(f.min*sw, Math.min(f.max*sw, (f.to-f.from)*H*car)); cy = top + f.from*H + w/car/2; }
+  else if (it.cat === "bottom"){ w = Math.min(.95*sw, .6*H*car); cy = top + .385*H + w/car/2; }
+  else if (it.cat === "shoes"){ w = Math.min(.65*sw, .22*H*car); cy = top + .995*H - w/car/2; }
+  else if (it.cat === "hat"){ w = Math.min(.75*sw, .16*H*car); cy = top + .085*H - w/car/2; }
+  else if (it.cat === "bag"){ w = Math.min(.6*sw, .3*H*car); x = cx + .85*sw; cy = top + .5*H; }
+  else { w = Math.min(.45*sw, .2*H*car); cy = top + .19*H; }
+  const W = w/(b.x1-b.x0), Hh = W/b.ar; // whole photo, margins included
+  return { x:(x + (.5-(b.x0+b.x1)/2)*W)/300, y:(cy + (.5-(b.y0+b.y1)/2)*Hh)/460, w:Math.min(1.4, W/300) };
+}
+// A fit she set by hand on the body photo, per item, kept relative to the person so it survives a new crop (kv "bodyFits")
+function saveBodyFit(l){
+  const f = cachedBodyFit(); if (!f || !usingBody() || !l) return; const P = personOnStage(f);
+  const m = {...(S.kv.bodyFits||{})}; m[l.itemId] = {dx:(l.x*300-P.cx)/P.H, dy:(l.y*460-P.top)/P.H, w:l.w*300/P.H};
+  setKV("bodyFits", m).catch(e => console.error(e));
+}
+function savedPlacement(id, P){ const s = (S.kv.bodyFits||{})[id]; if (!s) return null;
+  return { x:(P.cx + s.dx*P.H)/300, y:(P.top + s.dy*P.H)/460, w:Math.min(1.4, s.w*P.H/300) }; }
+const autoPlaced = new WeakSet();
+async function fitToBody(l, it, n){
+  autoPlaced.add(l);
+  try {
+    const f = await getBodyFit(); if (!f) return; const P = personOnStage(f);
+    const p = savedPlacement(it.id, P) || bodyPlacement(it, P, await contentBox(it));
+    if (!autoPlaced.has(l) || !S.b.layers.includes(l)) return; // moved by hand meanwhile
+    l.x = p.x + (n ? .06*n : 0); l.y = p.y; l.w = p.w;
+  } catch(e){ console.error(e); }
+  finally {
+    autoPlaced.delete(l); const i = S.b.layers.indexOf(l); if (i < 0) return; updateLayerEl(i);
+    const el = $(`.layer[data-i="${i}"]`); if (el) el.classList.remove("placing");
+    if (S.b.sel === i){ const s = $("#sz"); if (s) s.value = Math.round(l.w*100); }
+  }
+}
+
 // ---------- STYLE (outfit builder) ----------
 function addToOutfit(it){
   const B = S.b; const existing = B.layers.findIndex(l => l.itemId === it.id);
@@ -582,8 +680,9 @@ function addToOutfit(it){
   if (it.cat === "dress") B.layers = B.layers.filter(l => !["top","bottom"].includes(catOf(l)));
   if (it.cat === "top" || it.cat === "bottom") B.layers = B.layers.filter(l => catOf(l) !== "dress");
   const p = DEFAULT_POS[it.cat] || DEFAULT_POS.accessory; const n = B.layers.filter(l => catOf(l) === it.cat).length;
-  B.layers.push({ itemId:it.id, x:p.x + (n? .06*n : 0), y:p.y, w:p.w, z:p.z });
-  B.sel = B.layers.length-1; B.dirty = true;
+  const layer = { itemId:it.id, x:p.x + (n? .06*n : 0), y:p.y, w:p.w, z:p.z };
+  B.layers.push(layer); B.sel = B.layers.length-1; B.dirty = true;
+  if (usingBody()) fitToBody(layer, it, n);
 }
 function outfitColours(layers){ return layers.map(l => itemById(l.itemId)?.colour).filter(Boolean); }
 
@@ -608,10 +707,11 @@ function renderStyle(){
   $("#new").onclick = async () => { if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return; S.b = {id:null,name:"",layers:[],sel:-1,dirty:false}; renderStyle(); };
   $("#savelook").onclick = saveLookSheet;
   attachStageGestures($("#stage"));
+  if (useBody) getBodyFit().catch(e => console.error(e));
 }
 function drawLayers(){
   const B = S.b; $("#layers").innerHTML = B.layers.map((l,i) => { const it = itemById(l.itemId);
-    return `<img class="layer ${B.sel===i?'sel':''}" data-i="${i}" draggable="false" src="${blobURL("i"+it.id, it.img)}" style="left:${l.x*100}%;top:${l.y*100}%;width:${l.w*100}%;z-index:${10+l.z}">`; }).join("");
+    return `<img class="layer ${B.sel===i?'sel':''} ${autoPlaced.has(l)?'placing':''}" data-i="${i}" draggable="false" src="${blobURL("i"+it.id, it.img)}" style="left:${l.x*100}%;top:${l.y*100}%;width:${l.w*100}%;z-index:${10+l.z}">`; }).join("");
   const h = $(".stage .hint"); if (h) h.style.display = B.layers.length ? "none" : "";
 }
 function updateLayerEl(i){ const l = S.b.layers[i]; const el = $(`.layer[data-i="${i}"]`); if (!el) return; el.style.left=l.x*100+"%"; el.style.top=l.y*100+"%"; el.style.width=l.w*100+"%"; el.style.zIndex=10+l.z; }
@@ -621,7 +721,8 @@ function drawTools(){
   const l = B.layers[B.sel];
   el.innerHTML = `<span class="small muted">${t("size")}</span><input type="range" id="sz" min="8" max="120" value="${Math.round(l.w*100)}">
     <button class="btn sm" id="bk">${t("back")}</button><button class="btn sm" id="fr">${t("front")}</button><button class="btn sm danger" id="rm">${t("remove")}</button>`;
-  $("#sz").oninput = e => { l.w = e.target.value/100; B.dirty = true; updateLayerEl(B.sel); };
+  $("#sz").oninput = e => { autoPlaced.delete(l); l.w = e.target.value/100; B.dirty = true; updateLayerEl(B.sel); };
+  $("#sz").onchange = () => saveBodyFit(l);
   const zs = () => B.layers.map(x=>x.z);
   $("#bk").onclick = () => { l.z = Math.min(...zs()) - 1; B.dirty=true; updateLayerEl(B.sel); };
   $("#fr").onclick = () => { l.z = Math.max(...zs()) + 1; B.dirty=true; updateLayerEl(B.sel); };
@@ -646,7 +747,7 @@ function drawStrip(){
   $$("button", el).forEach(b => b.onclick = () => { addToOutfit(itemById(b.dataset.id)); drawLayers(); drawTools(); drawVerdict(); drawStrip(); refreshSaveBtn(); });
 }
 function attachStageGestures(stage){
-  const pts = new Map(); let base = null;
+  const pts = new Map(); let base = null, moved = null;
   const snapshot = () => { const B=S.b; if (B.sel<0) { base=null; return; } const l = B.layers[B.sel]; const arr=[...pts.values()];
     const r = stage.getBoundingClientRect();
     base = { l:{...l}, r, c: arr.length>1 ? {x:(arr[0].x+arr[1].x)/2, y:(arr[0].y+arr[1].y)/2} : {...arr[0]},
@@ -668,9 +769,9 @@ function attachStageGestures(stage){
     l.x = Math.min(1.1, Math.max(-.1, base.l.x + (c.x-base.c.x)/base.r.width));
     l.y = Math.min(1.1, Math.max(-.1, base.l.y + (c.y-base.c.y)/base.r.height));
     if (arr.length>1 && base.d>0){ const d = Math.hypot(arr[0].x-arr[1].x, arr[0].y-arr[1].y); l.w = Math.min(1.4, Math.max(.06, base.l.w * d/base.d)); const s=$("#sz"); if (s) s.value=Math.round(l.w*100); }
-    B.dirty = true; updateLayerEl(B.sel);
+    B.dirty = true; updateLayerEl(B.sel); autoPlaced.delete(l); moved = l;
   });
-  const up = e => { if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); if (pts.size) snapshot(); else base=null; };
+  const up = e => { if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); if (pts.size) snapshot(); else { base=null; if (moved) saveBodyFit(moved); moved = null; } };
   stage.addEventListener("pointerup", up); stage.addEventListener("pointercancel", up);
 }
 function saveLookSheet(){
@@ -816,7 +917,7 @@ async function renderMe(){
     try { const orig = S.kv.bodyOrig || S.kv.body; const c = canvasOf(await blobToImg(orig), 1400);
       cropBody(c, orig, S.kv.bodyOrig && S.kv.bodyCrop ? S.kv.bodyCrop : null); }
     catch(e){ console.error(e); toast(t("photoFail")); } };
-  if ($("#bdx")) $("#bdx").onclick = async () => { await setKV("body", null); await setKV("bodyOrig", null); await setKV("bodyCrop", null); await setKV("bodyMode", "figure"); renderMe(); };
+  if ($("#bdx")) $("#bdx").onclick = async () => { await setKV("body", null); await setKV("bodyOrig", null); await setKV("bodyCrop", null); await setKV("bodyFit", null); await setKV("bodyMode", "figure"); renderMe(); };
   $$("[data-m]").forEach(b => b.onclick = async () => { await setKV("bodyMode", b.dataset.m); renderMe(); });
   $$("[data-l]").forEach(b => b.onclick = () => { LANG = b.dataset.l; localStorage.setItem("wd_lang", LANG); render(); });
   $("#ex").onclick = exportBackup; $("#im").onclick = importBackup;
@@ -894,7 +995,7 @@ function cropBody(src, origBlob, box){
       const c = document.createElement("canvas"); c.width = Math.max(1, Math.round(x1-x0)); c.height = Math.max(1, Math.round(y1-y0));
       c.getContext("2d").drawImage(src, x0, y0, x1-x0, y1-y0, 0, 0, c.width, c.height);
       await setKV("body", await toBlob(c, "image/jpeg", .88)); await setKV("bodyOrig", origBlob);
-      await setKV("bodyCrop", {x0, y0, x1, y1}); await setKV("bodyMode", "photo"); closeSheet(); renderMe();
+      await setKV("bodyCrop", {x0, y0, x1, y1}); await setKV("bodyFit", null); await setKV("bodyMode", "photo"); closeSheet(); renderMe();
     } catch(e){ console.error(e); toast(t("photoFail")); }
   };
 }
