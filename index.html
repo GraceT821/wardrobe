@@ -151,8 +151,16 @@ textarea.t{min-height:64px; resize:vertical}
 .pack{list-style:none; padding:0; margin:0}
 .pack li{display:flex; align-items:center; gap:12px; padding:8px 0; border-bottom:1px solid var(--line)}
 .pack li img{width:44px; height:44px; object-fit:contain; background:var(--soft); border-radius:10px; padding:3px}
-.pack li.done span{text-decoration:line-through; color:var(--muted)}
-.pack input{width:22px; height:22px; accent-color:var(--accent)}
+.pack li.done span.grow{text-decoration:line-through; color:var(--muted)}
+.pack input{width:22px; height:22px; accent-color:var(--accent); flex:none}
+.pack li label{display:flex; align-items:center; gap:12px; flex:1; min-width:0}
+.pack li label span.grow{overflow:hidden; text-overflow:ellipsis}
+.pack li .x{flex:none; border:0; background:transparent; color:var(--muted); font-size:22px; width:34px; height:34px; line-height:1}
+.pack li .xi{width:44px; height:44px; flex:none; display:flex; align-items:center; justify-content:center; background:var(--soft); border-radius:10px; font-size:20px}
+.pkh{font-size:13px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:16px 0 2px; font-weight:600}
+.pkadd{display:flex; gap:8px; margin:14px 0 10px}
+.pkadd input{flex:1}
+.pkbar{display:flex; gap:8px; flex-wrap:wrap}
 .sec{margin:22px 0 10px; display:flex; align-items:baseline; gap:10px}
 .sec h2{font-size:20px; flex:1}
 .progress{height:6px; background:var(--soft); border-radius:3px; overflow:hidden; margin:6px 0 4px}
@@ -251,7 +259,7 @@ const T = {
   newTrip:"+ New trip", tripName:"Trip name", start:"First day", end:"Last day", create:"Create",
   emptyTripsH:"No trips yet", emptyTripsP:"Create a trip, plan a look for each day, and get a packing list automatically.",
   day:"Day", plan:"Where? e.g. Dali", packing:"Packing list", packed:"%a of %b packed",
-  noPack:"Add looks to days and the clothes will appear here.", pickLook:"Choose a look", noLooks:"Save some looks first in Style.",
+  noPack:"Add looks to days and their clothes will appear here. You can also add other things below.", pickLook:"Choose a look", noLooks:"Save some looks first in Style.",
   faceH:"My face", faceP:"Shown on the figure in Style.", bodyH:"My full-body photo (optional)",
   bodyP:"Stand straight, plain wall, fitted clothes. Clothes are placed on top of this photo instead of the figure.",
   figure:"Figure", myPhoto:"My photo", choose:"Choose photo", clear:"Remove",
@@ -271,6 +279,9 @@ const T = {
   confirmLeave:"Start a new look? Unsaved changes will be lost.", yes:"Yes",
   tripDel:"Delete this trip?", lookDel:"Delete this look?", itemDel:"Delete this item? It is also removed from looks.",
   dates:"Dates", items:"items", wornTrip:"worn %n×",
+  otherThings:"Other things", extraPh:"Add something else, e.g. charger", addIt:"Add", fromCloset:"+ From closet",
+  clearTicks:"Clear ticks", clearTicksQ:"Untick everything on this packing list?", addedByHand:"added by you",
+  pickPack:"Add to packing list", allOnList:"Everything in your closet is already on this list.",
   shuffle:"Shuffle", shuffleBtn:"Shuffle", openInStyle:"Open in Style", separates:"Top + bottom", dressMode:"Dress",
   noOuter:"No outerwear", lockIt:"Keep this piece when shuffling", shuffleHint:"Swipe a row to change it · tap the lock to keep a piece",
   shuffleEmptyH:"Nothing to shuffle yet", shuffleEmptyP:"Add some tops and bottoms, or dresses, in <b>Closet</b> to start mixing outfits.",
@@ -301,7 +312,7 @@ const T = {
   newTrip:"+ 新旅行", tripName:"旅行名称", start:"第一天", end:"最后一天", create:"创建",
   emptyTripsH:"还没有旅行", emptyTripsP:"建立旅行，每天安排一套造型，自动生成行李清单。",
   day:"第", plan:"去哪里？如：大理", packing:"行李清单", packed:"已装 %a / %b",
-  noPack:"给每天加上造型，衣服就会出现在这里。", pickLook:"选择造型", noLooks:"请先在「搭配」里保存造型。",
+  noPack:"给每天加上造型，衣服就会出现在这里。也可以在下面添加其他物品。", pickLook:"选择造型", noLooks:"请先在「搭配」里保存造型。",
   faceH:"我的脸", faceP:"显示在「搭配」的人形上。", bodyH:"我的全身照（可选）",
   bodyP:"站直、素色墙面、穿贴身衣服。衣服会叠在这张照片上，代替人形。",
   figure:"人形", myPhoto:"我的照片", choose:"选择照片", clear:"移除",
@@ -321,6 +332,9 @@ const T = {
   confirmLeave:"新建造型？未保存的修改会丢失。", yes:"是",
   tripDel:"删除这个旅行？", lookDel:"删除这个造型？", itemDel:"删除这件单品？它也会从造型中移除。",
   dates:"日期", items:"件", wornTrip:"穿 %n 次",
+  otherThings:"其他物品", extraPh:"添加其他物品，如：充电器", addIt:"添加", fromCloset:"+ 从衣橱添加",
+  clearTicks:"清除勾选", clearTicksQ:"取消这个行李清单上的所有勾选？", addedByHand:"手动添加",
+  pickPack:"加入行李清单", allOnList:"衣橱里的衣物都已在这个清单上。",
   shuffle:"随机搭配", shuffleBtn:"换一套", openInStyle:"在搭配中打开", separates:"上衣 + 下装", dressMode:"连衣裙",
   noOuter:"不穿外套", lockIt:"换搭配时保留这件", shuffleHint:"左右滑动换单品 · 点锁头保留这件",
   shuffleEmptyH:"还没有可以搭配的衣服", shuffleEmptyP:"先在<b>衣橱</b>里添加上衣和下装，或连衣裙，就能开始随机搭配。",
@@ -694,6 +708,7 @@ function openItemSheet(item){
     for (const o of S.outfits) if (o.layers.some(l => l.itemId === item.id)){ o.layers = o.layers.filter(l => l.itemId !== item.id); o.thumb = await toBlob(await renderLook(o.layers, o.view, 1.4), "image/jpeg", .85); await dbPut("outfits", o); }
     S.b.layers = S.b.layers.filter(l => l.itemId !== item.id);
     if (S.kv.bodyFits && S.kv.bodyFits[item.id]){ const m = {...S.kv.bodyFits}; delete m[item.id]; await setKV("bodyFits", m); }
+    for (const tr of S.trips) if ((tr.addIds||[]).includes(item.id) || tr.packed?.[item.id]){ tr.addIds = (tr.addIds||[]).filter(x => x !== item.id); if (tr.packed) delete tr.packed[item.id]; await dbPut("trips", tr); }
     if (wears().some(w => w.itemIds.includes(item.id))) await setKV("wears", wears().map(w => ({...w, itemIds:w.itemIds.filter(x => x !== item.id)})).filter(w => w.itemIds.length));
     closeSheet(); toast(t("deleted")); render();
   };
@@ -1105,9 +1120,9 @@ function renderTrips(){
   setHeader(t("trips"), `<button class="btn primary sm" id="nt">${t("newTrip")}</button>`);
   $("#nt").onclick = () => tripSheet();
   if (!S.trips.length){ $("#main").innerHTML = `<div class="empty"><h2>${t("emptyTripsH")}</h2><p>${t("emptyTripsP")}</p></div>`; return; }
-  $("#main").innerHTML = S.trips.map(tr => { const pk = packList(tr); const done = pk.filter(p => tr.packed?.[p.item.id]).length;
+  $("#main").innerHTML = S.trips.map(tr => { const {done, total} = packCount(tr);
     return `<button class="trip" data-id="${tr.id}"><div class="grow"><h3>${esc(tr.name)}</h3><div class="small muted">${fmtDate(tr.start)} – ${fmtDate(tr.end)} · ${tr.days.length} ${LANG==='zh'?'天':'days'}</div>
-      ${pk.length?`<div class="progress"><i style="width:${done/pk.length*100}%"></i></div><div class="small muted">${t("packed",{a:done,b:pk.length})}</div>`:""}</div><span class="muted">›</span></button>`; }).join("");
+      ${total?`<div class="progress"><i style="width:${done/total*100}%"></i></div><div class="small muted">${t("packed",{a:done,b:total})}</div>`:""}</div><span class="muted">›</span></button>`; }).join("");
   $$(".trip").forEach(b => b.onclick = () => { S.tripId = b.dataset.id; go("trip"); });
 }
 function tripSheet(tr){
@@ -1129,30 +1144,55 @@ function tripSheet(tr){
     closeSheet(); S.tripId = rec.id; go("trip");
   };
 }
+// Packing list = every piece in the trip's looks (de-duplicated) + closet pieces added by hand (tr.addIds) + free-text extras (tr.extras).
+// Ticks live in tr.packed {id:true}, keyed by item id or extra id, so they survive looks being added or removed.
 function packList(tr){
   const m = new Map();
   for (const d of tr.days) for (const oid of d.looks){ const o = S.outfits.find(x=>x.id===oid); if (!o) continue;
-    for (const l of o.layers){ const it = itemById(l.itemId); if (!it) continue; const e = m.get(it.id) || {item:it, n:0}; e.n++; m.set(it.id, e); } }
+    for (const id of new Set(o.layers.map(l => l.itemId))){ const it = itemById(id); if (!it) continue; const e = m.get(it.id) || {item:it, n:0}; e.n++; m.set(it.id, e); } }
+  for (const id of tr.addIds||[]){ const it = itemById(id); if (it && !m.has(id)) m.set(id, {item:it, n:0, added:true}); }
   return [...m.values()].sort((a,b) => CATS.indexOf(a.item.cat) - CATS.indexOf(b.item.cat));
+}
+function packCount(tr){
+  const ids = [...packList(tr).map(p => p.item.id), ...(tr.extras||[]).map(x => x.id)];
+  return {done: ids.filter(id => tr.packed?.[id]).length, total: ids.length};
 }
 function renderTrip(){
   const tr = S.trips.find(x => x.id === S.tripId); if (!tr) return go("trips");
   setHeader(tr.name, `<button class="iconbtn" id="back">‹ ${t("trips")}</button><button class="iconbtn" id="ed">${t("edit")}</button>`);
-  const pk = packList(tr); tr.packed = tr.packed || {}; const done = pk.filter(p => tr.packed[p.item.id]).length;
+  tr.packed = tr.packed || {}; const pk = packList(tr), extras = tr.extras || [], {done, total} = packCount(tr);
+  const groups = CATS.map(c => [c, pk.filter(p => p.item.cat === c)]).filter(g => g[1].length);
   $("#main").innerHTML = `<p class="muted small" style="margin-top:0">${fmtDate(tr.start)} – ${fmtDate(tr.end)}</p>` +
     tr.days.map((d,i) => `<div class="day"><div class="dl"><span class="dn">${dayLabel(i,d.date)}</span><span class="small muted">${fmtDate(d.date)}</span></div>
       <input data-lbl="${i}" value="${esc(d.label)}" placeholder="${t("plan")}">
       <div class="daylooks">${d.looks.map(oid => { const o = S.outfits.find(x=>x.id===oid); return o ? `<div class="dlk"><img src="${blobURL("o"+o.id,o.thumb)}" alt="${esc(o.name)}"><button class="x" data-rm="${i}|${oid}">×</button></div>` : ""; }).join("")}
       <button class="add" data-add="${i}">+</button></div></div>`).join("") +
-    `<div class="sec"><h2>${t("packing")}</h2><span class="small muted">${pk.length ? t("packed",{a:done,b:pk.length}) : ""}</span></div>` +
-    (pk.length ? `<div class="progress"><i style="width:${done/pk.length*100}%"></i></div><ul class="pack">${pk.map(p => `<li class="${tr.packed[p.item.id]?'done':''}">
-      <input type="checkbox" data-pk="${p.item.id}" ${tr.packed[p.item.id]?"checked":""}><img src="${blobURL("t"+p.item.id,p.item.thumb)}" alt="">
-      <span class="grow">${esc(p.item.name || t(p.item.cat))}</span><span class="small muted">${t("wornTrip",{n:p.n})}</span></li>`).join("")}</ul>`
-      : `<p class="muted">${t("noPack")}</p>`);
+    `<div class="sec"><h2>${t("packing")}</h2><span class="small muted">${total ? t("packed",{a:done,b:total}) : ""}</span></div>` +
+    (total ? `<div class="progress"><i style="width:${done/total*100}%"></i></div>` : "") +
+    (pk.length ? "" : `<p class="muted">${t("noPack")}</p>`) +
+    groups.map(([c, list]) => `<div class="pkh">${t(c)}</div><ul class="pack">${list.map(p => `<li class="${tr.packed[p.item.id]?'done':''}">
+      <label><input type="checkbox" data-pk="${p.item.id}" ${tr.packed[p.item.id]?"checked":""}><img src="${blobURL("t"+p.item.id,p.item.thumb)}" alt="">
+      <span class="grow">${esc(p.item.name || t(p.item.cat))}</span><span class="small muted">${p.added ? t("addedByHand") : t("wornTrip",{n:p.n})}</span></label>
+      ${p.added ? `<button class="x" data-rmadd="${p.item.id}" aria-label="${t("remove")}">×</button>` : ""}</li>`).join("")}</ul>`).join("") +
+    (extras.length ? `<div class="pkh">${t("otherThings")}</div><ul class="pack">${extras.map(x => `<li class="${tr.packed[x.id]?'done':''}">
+      <label><input type="checkbox" data-pk="${x.id}" ${tr.packed[x.id]?"checked":""}><span class="xi">🧳</span><span class="grow">${esc(x.text)}</span></label>
+      <button class="x" data-rmx="${x.id}" aria-label="${t("remove")}">×</button></li>`).join("")}</ul>` : "") +
+    `<form class="pkadd" id="pxf"><input class="t" id="pxt" maxlength="80" enterkeyhint="done" placeholder="${t("extraPh")}"><button class="btn" type="submit">${t("addIt")}</button></form>
+    <div class="pkbar">${S.items.length ? `<button class="btn sm" id="pci">${t("fromCloset")}</button>` : ""}${done ? `<button class="btn sm ghost" id="pclr">${t("clearTicks")}</button>` : ""}</div>`;
   $("#back").onclick = () => go("trips"); $("#ed").onclick = () => tripSheet(tr);
   $$("[data-lbl]").forEach(inp => inp.onchange = async () => { tr.days[+inp.dataset.lbl].label = inp.value.trim(); await dbPut("trips", tr); });
   $$("[data-rm]").forEach(b => b.onclick = async () => { const [i, oid] = b.dataset.rm.split("|"); tr.days[+i].looks = tr.days[+i].looks.filter(x=>x!==oid); await dbPut("trips", tr); renderTrip(); });
-  $$("[data-pk]").forEach(c => c.onchange = async () => { tr.packed[c.dataset.pk] = c.checked; await dbPut("trips", tr); renderTrip(); });
+  $$("[data-pk]").forEach(c => c.onchange = async () => { if (c.checked) tr.packed[c.dataset.pk] = true; else delete tr.packed[c.dataset.pk]; await dbPut("trips", tr); renderTrip(); });
+  $$("[data-rmadd]").forEach(b => b.onclick = async () => { const id = b.dataset.rmadd; tr.addIds = (tr.addIds||[]).filter(x => x !== id); delete tr.packed[id]; await dbPut("trips", tr); renderTrip(); });
+  $$("[data-rmx]").forEach(b => b.onclick = async () => { const id = b.dataset.rmx; tr.extras = (tr.extras||[]).filter(x => x.id !== id); delete tr.packed[id]; await dbPut("trips", tr); renderTrip(); });
+  $("#pxf").onsubmit = async e => { e.preventDefault(); const text = $("#pxt").value.trim(); if (!text) return;
+    tr.extras = [...(tr.extras||[]), {id:"x"+uid(), text}]; await dbPut("trips", tr); renderTrip(); const inp = $("#pxt"); if (inp) inp.focus(); };
+  if ($("#pci")) $("#pci").onclick = () => {
+    const on = new Set(packList(tr).map(p => p.item.id)); const items = S.items.filter(i => !on.has(i.id));
+    if (!items.length){ toast(t("allOnList")); return; }
+    piecesSheet(async ids => { tr.addIds = [...new Set([...(tr.addIds||[]), ...ids])]; await dbPut("trips", tr); renderTrip(); }, {title:t("pickPack"), ok:t("addIt"), items});
+  };
+  if ($("#pclr")) $("#pclr").onclick = async () => { if (!await ask(t("clearTicksQ"), t("clearTicks"))) return; tr.packed = {}; await dbPut("trips", tr); renderTrip(); };
   $$("[data-add]").forEach(b => b.onclick = () => {
     const i = +b.dataset.add;
     const sh = openSheet(`<h2>${t("pickLook")} · ${dayLabel(i)}</h2>` + (S.outfits.length ? `<div class="looks">${S.outfits.map(o =>
@@ -1239,12 +1279,12 @@ function wearDaySheet(date){
   const refresh = () => { if (S.view === "wears") renderWears(); };
   draw(openSheet(""));
 }
-function piecesSheet(done){
+function piecesSheet(done, opt={}){
   if (!S.items.length){ toast(t("emptyClosetH")); return; }
-  const sel = new Set(); const items = [...S.items].sort((a,b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat));
-  const sh = openSheet(`<h2>${t("pickPieces")}</h2><div class="grid pickgrid">${items.map(i => `<button class="item" data-pi="${i.id}"><div class="ph checker"><img loading="lazy" src="${blobURL("t"+i.id, i.thumb)}" alt=""><span class="ck">✓</span></div>
+  const sel = new Set(); const items = [...(opt.items || S.items)].sort((a,b) => CATS.indexOf(a.cat) - CATS.indexOf(b.cat));
+  const sh = openSheet(`<h2>${opt.title || t("pickPieces")}</h2><div class="grid pickgrid">${items.map(i => `<button class="item" data-pi="${i.id}"><div class="ph checker"><img loading="lazy" src="${blobURL("t"+i.id, i.thumb)}" alt=""><span class="ck">✓</span></div>
     <div class="cap"><i class="dot" style="background:${i.hex||colourHex(i.colour)}"></i><span>${esc(i.name || t(i.cat))}</span></div></button>`).join("")}</div>
-    <div class="actions" style="position:sticky;bottom:0;background:var(--bg);padding:10px 0;margin-top:10px"><button class="btn" id="pc">${t("cancel")}</button><button class="btn primary" id="po">${t("logIt")}</button></div>`);
+    <div class="actions" style="position:sticky;bottom:0;background:var(--bg);padding:10px 0;margin-top:10px"><button class="btn" id="pc">${t("cancel")}</button><button class="btn primary" id="po">${opt.ok || t("logIt")}</button></div>`);
   sh.addEventListener("click", e => { const b = e.target.closest("[data-pi]"); if (!b) return; const id = b.dataset.pi; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle("on", sel.has(id)); });
   $("#pc", sh).onclick = closeSheet;
   $("#po", sh).onclick = () => { if (!sel.size){ toast(t("pickSome")); return; } closeSheet(); done([...sel]); };
