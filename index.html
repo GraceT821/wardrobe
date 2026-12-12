@@ -99,6 +99,10 @@ nav.tabs button.on{color:var(--accent)}
 .stage .layer{position:absolute; transform:translate(-50%,-50%); pointer-events:auto; -webkit-user-drag:none; filter:drop-shadow(0 2px 3px rgba(0,0,0,.18))}
 .stage .layer.sel{outline:2px dashed var(--accent); outline-offset:3px; border-radius:6px}
 .stage .layer.placing{opacity:0}
+.viewsw{display:flex; justify-content:center; margin:0 0 10px}
+.stage .citem{position:absolute; overflow:hidden; filter:drop-shadow(0 2px 3px rgba(0,0,0,.16))}
+.stage .citem img{position:absolute; max-width:none; pointer-events:none; -webkit-user-drag:none}
+.stage .citem.sel{outline:2px dashed var(--accent); outline-offset:3px; border-radius:6px}
 .stage .hint{position:absolute; left:0; right:0; bottom:10px; text-align:center; font-size:13px; color:var(--muted); pointer-events:none}
 .tools{display:flex; gap:8px; align-items:center; justify-content:center; margin:10px 0 2px; min-height:38px; flex-wrap:wrap}
 .tools input[type=range]{width:120px}
@@ -193,6 +197,7 @@ const T = {
   noPhoto:"Choose a photo first", saved:"Saved", deleted:"Deleted",
   newLook:"New", saveLook:"Save look", lookName:"Look name", occasion:"Occasion",
   stageHint:"Pick clothes below · drag to move · pinch to resize",
+  viewBody:"Body", viewCollage:"Collage", collageHint:"Pick clothes below · tap one to remove it",
   size:"Size", back:"Back", front:"Front", remove:"Remove",
   emptyLooksH:"No saved looks yet", emptyLooksP:"Build an outfit in <b>Style</b> and tap <b>Save look</b>.",
   edit:"Edit", duplicate:"Duplicate", addToTrip:"Add to trip", inLooks:"Used in %n look(s)", tryOn:"Try it on",
@@ -232,6 +237,7 @@ const T = {
   noPhoto:"请先选择照片", saved:"已保存", deleted:"已删除",
   newLook:"新建", saveLook:"保存造型", lookName:"造型名称", occasion:"场合",
   stageHint:"从下方选衣服 · 拖动移动 · 双指缩放",
+  viewBody:"上身", viewCollage:"平铺", collageHint:"从下方选衣服 · 点一件可移除",
   size:"大小", back:"后移", front:"前移", remove:"移除",
   emptyLooksH:"还没有造型", emptyLooksP:"在<b>搭配</b>里配好一套，点<b>保存造型</b>。",
   edit:"编辑", duplicate:"复制", addToTrip:"加入旅行", inLooks:"用在 %n 个造型里", tryOn:"试穿",
@@ -429,6 +435,58 @@ async function renderOutfit(layers, scale=2){
   return c;
 }
 
+// ---------- collage (flat-lay) view ----------
+// Tops and jackets up top, then the bottom or dress, shoes at the foot; hat, bag and accessories in a side column.
+// Each entry is {it, box, i} (box = contentBox of the item). Returns the entries with {x, y, w, h}: the rectangle
+// in stage units (300×460) that the visible part of the garment fills, keeping its shape.
+const COLLAGE_ROW = {top:1, outer:1, bottom:1.25, dress:1.75, shoes:.5};
+const COLLAGE_SIDE = {hat:.7, bag:1, accessory:.6};
+const collageOn = () => S.kv.styleView === "collage";
+function collageLayout(entries, W=300, H=460){
+  const M = 16, G = 12, out = [];
+  const by = c => entries.filter(e => e.it.cat === c);
+  const rows = [], upper = [...by("outer"), ...by("top")];
+  if (upper.length) rows.push({items:upper, wt:1, fill:.94});
+  for (const c of ["dress","bottom"]) for (const e of by(c)) rows.push({items:[e], wt:COLLAGE_ROW[c], fill:.94});
+  const shoes = by("shoes"); if (shoes.length) rows.push({items:shoes, wt:COLLAGE_ROW.shoes, fill:.9});
+  const main = new Set(["top","outer","bottom","dress","shoes"]), order = ["hat","bag","accessory"];
+  let side = entries.filter(e => !main.has(e.it.cat)).sort((a,b) => order.indexOf(a.it.cat) - order.indexOf(b.it.cat))
+    .map(e => ({items:[e], wt:COLLAGE_SIDE[e.it.cat] || .6, fill:.82}));
+  if (!rows.length){ rows.push(...side); side = []; }
+  let mainW = W - 2*M, sideW = 0;
+  if (side.length){ sideW = (W - 2*M - G) * .3; mainW = W - 2*M - G - sideW; }
+  const fit = (e, x, y, cw, ch, fill) => {
+    const b = e.box, a = Math.max(.05, (b.x1-b.x0)*b.ar/(b.y1-b.y0)); const fw = cw*fill, fh = ch*fill;
+    let w = fw, h = w/a; if (h > fh){ h = fh; w = h*a; }
+    out.push({...e, x:x + (cw - w)/2, y:y + (ch - h)/2, w, h});
+  };
+  const stack = (list, x, w) => {
+    const tot = list.reduce((s,r) => s + r.wt, 0), avail = H - 2*M - G*(list.length-1); let y = M;
+    for (const r of list){ const h = avail*r.wt/tot, n = r.items.length, cw = (w - G*(n-1))/n;
+      r.items.forEach((e, k) => fit(e, x + k*(cw+G), y, cw, h, r.fill)); y += h + G; }
+  };
+  stack(rows, M, mainW);
+  if (side.length) stack(side, W - M - sideW, sideW);
+  return out;
+}
+async function collageEntries(layers){
+  return Promise.all(layers.map((l, i) => ({i, it:itemById(l.itemId)})).filter(e => e.it)
+    .map(async e => ({it:e.it, i:e.i, box: await contentBox(e.it).catch(() => ({x0:0, x1:1, y0:0, y1:1, ar:1}))})));
+}
+// Draw an outfit as a collage to a canvas (look pictures saved in collage view)
+async function renderCollage(layers, scale=2){
+  const W=300*scale, H=460*scale; const c=document.createElement("canvas"); c.width=W; c.height=H; const g=c.getContext("2d");
+  g.fillStyle="#f3ede6"; g.fillRect(0,0,W,H);
+  for (const r of collageLayout(await collageEntries(layers))){
+    const im = await blobToImg(r.it.img), iw = im.naturalWidth||im.width, ih = im.naturalHeight||im.height, b = r.box;
+    g.save(); g.shadowColor="rgba(0,0,0,.16)"; g.shadowBlur=4*scale; g.shadowOffsetY=2*scale;
+    g.drawImage(im, b.x0*iw, b.y0*ih, (b.x1-b.x0)*iw, (b.y1-b.y0)*ih, r.x*scale, r.y*scale, r.w*scale, r.h*scale); g.restore();
+  }
+  return c;
+}
+// The picture for a saved look, in the view it was saved in (older looks have no view: body)
+const renderLook = (layers, view, scale) => view === "collage" ? renderCollage(layers, scale) : renderOutfit(layers, scale);
+
 // ---------- UI primitives ----------
 function toast(msg){ const el=document.createElement("div"); el.className="toast"; el.textContent=msg; document.body.appendChild(el); setTimeout(()=>el.remove(), 2200); }
 let sheetStack = [];
@@ -557,7 +615,7 @@ function openItemSheet(item){
   if ($("#del", sh)) $("#del", sh).onclick = async () => {
     if (!await ask(t("itemDel"), t("sure"), true)) return;
     await dbDel("items", item.id); S.items = S.items.filter(i => i.id !== item.id);
-    for (const o of S.outfits) if (o.layers.some(l => l.itemId === item.id)){ o.layers = o.layers.filter(l => l.itemId !== item.id); o.thumb = await toBlob(await renderOutfit(o.layers, 1.4), "image/jpeg", .85); await dbPut("outfits", o); }
+    for (const o of S.outfits) if (o.layers.some(l => l.itemId === item.id)){ o.layers = o.layers.filter(l => l.itemId !== item.id); o.thumb = await toBlob(await renderLook(o.layers, o.view, 1.4), "image/jpeg", .85); await dbPut("outfits", o); }
     S.b.layers = S.b.layers.filter(l => l.itemId !== item.id);
     if (S.kv.bodyFits && S.kv.bodyFits[item.id]){ const m = {...S.kv.bodyFits}; delete m[item.id]; await setKV("bodyFits", m); }
     closeSheet(); toast(t("deleted")); render();
@@ -712,13 +770,14 @@ function renderStyle(){
   const B = S.b;
   B.layers = B.layers.filter(l => itemById(l.itemId));
   setHeader(B.name || t("style"), `<button class="iconbtn" id="new">${t("newLook")}</button><button class="btn primary sm" id="savelook" ${B.layers.length?"":"disabled"}>${t("saveLook")}</button>`);
-  const useBody = S.kv.bodyMode === "photo" && S.kv.body;
-  const bgHTML = useBody ? `<img class="bodyphoto" src="${blobURL("body", S.kv.body)}">`
+  const useBody = S.kv.bodyMode === "photo" && S.kv.body, coll = collageOn();
+  const bgHTML = coll ? "" : useBody ? `<img class="bodyphoto" src="${blobURL("body", S.kv.body)}">`
     : mannequinSVG("var(--mannequin)") + (S.kv.face ? `<img class="face" src="${blobURL("face", S.kv.face)}">` : "");
   const cats = CATS.filter(c => S.items.some(i => i.cat === c));
   if (cats.length && !cats.includes(S.pickCat)) S.pickCat = cats[0];
   $("#main").innerHTML = `
-    <div class="stagewrap"><div class="stage" id="stage">${bgHTML}<div id="layers"></div>${B.layers.length?"":`<div class="hint">${t("stageHint")}</div>`}</div></div>
+    <div class="viewsw"><div class="seg" id="vsw"><button data-vw="body" class="${coll?'':'on'}">${t("viewBody")}</button><button data-vw="collage" class="${coll?'on':''}">${t("viewCollage")}</button></div></div>
+    <div class="stagewrap"><div class="stage ${coll?'collage':''}" id="stage">${bgHTML}<div id="layers"></div>${B.layers.length?"":`<div class="hint">${t(coll?"collageHint":"stageHint")}</div>`}</div></div>
     <div class="tools" id="tools"></div>
     <div class="verdict" id="verdict"></div>
     <div class="picker">${S.items.length ? `<div class="chips">${cats.map(c=>`<button class="chip ${S.pickCat===c?'on':''}" data-pc="${c}">${t(c)}</button>`).join("")}</div><div class="strip" id="strip"></div>`
@@ -728,10 +787,26 @@ function renderStyle(){
   if ($("#gocloset")) $("#gocloset").onclick = () => { go("closet"); openItemSheet(); };
   $("#new").onclick = async () => { if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return; S.b = {id:null,name:"",layers:[],sel:-1,dirty:false}; renderStyle(); };
   $("#savelook").onclick = saveLookSheet;
-  attachStageGestures($("#stage"));
+  $$("[data-vw]").forEach(b => b.onclick = async () => { const v = b.dataset.vw; if ((v === "collage") === collageOn()) return;
+    await setKV("styleView", v === "collage" ? "collage" : null); S.b.sel = -1; renderStyle(); });
+  if (coll) attachCollageTaps($("#stage")); else attachStageGestures($("#stage"));
   if (useBody) getBodyFit().catch(e => console.error(e));
 }
+let collageJob = 0;
+async function drawCollage(){
+  const job = ++collageJob, B = S.b; if (!$("#layers")) return;
+  const rects = collageLayout(await collageEntries(B.layers)); const el = $("#layers");
+  if (job !== collageJob || !el || !collageOn()) return;
+  el.innerHTML = rects.map(r => { const b = r.box, bw = b.x1-b.x0, bh = b.y1-b.y0;
+    return `<div class="citem ${B.sel===r.i?'sel':''}" data-i="${r.i}" style="left:${r.x/3}%;top:${r.y/4.6}%;width:${r.w/3}%;height:${r.h/4.6}%;z-index:${10+r.i}"><img src="${blobURL("i"+r.it.id, r.it.img)}" draggable="false" alt="" style="left:${-b.x0/bw*100}%;top:${-b.y0/bh*100}%;width:${100/bw}%;height:${100/bh}%"></div>`; }).join("");
+  const h = $(".stage .hint"); if (h) h.style.display = B.layers.length ? "none" : "";
+}
+function attachCollageTaps(stage){
+  stage.addEventListener("click", e => { const el = e.target.closest(".citem"); const i = el ? +el.dataset.i : -1;
+    S.b.sel = S.b.sel === i ? -1 : i; $$(".citem").forEach(x => x.classList.toggle("sel", +x.dataset.i === S.b.sel)); drawTools(); });
+}
 function drawLayers(){
+  if (collageOn()){ drawCollage().catch(e => console.error(e)); return; }
   const B = S.b; $("#layers").innerHTML = B.layers.map((l,i) => { const it = itemById(l.itemId);
     return `<img class="layer ${B.sel===i?'sel':''} ${autoPlaced.has(l)?'placing':''}" data-i="${i}" draggable="false" src="${blobURL("i"+it.id, it.img)}" style="left:${l.x*100}%;top:${l.y*100}%;width:${l.w*100}%;z-index:${10+l.z}">`; }).join("");
   const h = $(".stage .hint"); if (h) h.style.display = B.layers.length ? "none" : "";
@@ -741,6 +816,8 @@ function drawTools(){
   const B = S.b, el = $("#tools"); if (!el) return;
   if (B.sel < 0 || !B.layers[B.sel]) { el.innerHTML = ""; return; }
   const l = B.layers[B.sel];
+  const rm = () => { B.layers.splice(B.sel,1); B.sel=-1; B.dirty=true; drawLayers(); drawTools(); drawVerdict(); drawStrip(); refreshSaveBtn(); };
+  if (collageOn()){ el.innerHTML = `<button class="btn sm danger" id="rm">${t("remove")}</button>`; $("#rm").onclick = rm; return; }
   el.innerHTML = `<span class="small muted">${t("size")}</span><input type="range" id="sz" min="8" max="120" value="${Math.round(l.w*100)}">
     <button class="btn sm" id="bk">${t("back")}</button><button class="btn sm" id="fr">${t("front")}</button><button class="btn sm danger" id="rm">${t("remove")}</button>`;
   $("#sz").oninput = e => { autoPlaced.delete(l); l.w = e.target.value/100; B.dirty = true; updateLayerEl(B.sel); };
@@ -748,7 +825,7 @@ function drawTools(){
   const zs = () => B.layers.map(x=>x.z);
   $("#bk").onclick = () => { l.z = Math.min(...zs()) - 1; B.dirty=true; updateLayerEl(B.sel); };
   $("#fr").onclick = () => { l.z = Math.max(...zs()) + 1; B.dirty=true; updateLayerEl(B.sel); };
-  $("#rm").onclick = () => { B.layers.splice(B.sel,1); B.sel=-1; B.dirty=true; drawLayers(); drawTools(); drawVerdict(); drawStrip(); refreshSaveBtn(); };
+  $("#rm").onclick = rm;
 }
 function refreshSaveBtn(){ const b=$("#savelook"); if (b) b.disabled = !S.b.layers.length; }
 function drawVerdict(){
@@ -803,9 +880,10 @@ function saveLookSheet(){
     <div class="actions">${B.id?`<button class="btn" id="asnew">${t("saveNew")}</button>`:`<button class="btn" id="cx">${t("cancel")}</button>`}<button class="btn primary" id="ok">${t("save")}</button></div>`);
   const doSave = async asNew => {
     const name = $("#ln", sh).value.trim() || (LANG==='zh'?'造型 ':'Look ') + (S.outfits.length+1);
-    const thumb = await toBlob(await renderOutfit(B.layers, 1.4), "image/jpeg", .85);
+    const view = collageOn() ? "collage" : "body";
+    const thumb = await toBlob(await renderLook(B.layers, view, 1.4), "image/jpeg", .85);
     const prev = !asNew && B.id ? S.outfits.find(o => o.id === B.id) : null;
-    const rec = { ...(prev||{}), id: prev ? prev.id : uid(), name, layers: B.layers.map(l=>({...l})), thumb, created: prev?.created || Date.now(), updated: Date.now() };
+    const rec = { ...(prev||{}), id: prev ? prev.id : uid(), name, layers: B.layers.map(l=>({...l})), view, thumb, created: prev?.created || Date.now(), updated: Date.now() };
     await dbPut("outfits", rec); S.outfits = [rec, ...S.outfits.filter(o => o.id !== rec.id)];
     B.id = rec.id; B.name = name; B.dirty = false; closeSheet(); toast(t("saved")); renderStyle();
   };
@@ -830,7 +908,7 @@ function lookActions(o){
       <button class="btn primary" data-a="edit">${t("edit")}</button><button class="btn" data-a="dup">${t("duplicate")}</button>
       ${S.trips.length?`<button class="btn" data-a="trip">${t("addToTrip")}</button>`:""}<button class="btn danger" data-a="del">${t("del")}</button></div>`);
   sh.addEventListener("click", async e => { const a = e.target.dataset.a; if (!a) return;
-    if (a === "edit" || a === "dup"){ S.b = { id: a==="edit"?o.id:null, name: a==="edit"?o.name:"", layers:o.layers.map(l=>({...l})), sel:-1, dirty:a==="dup" }; closeSheet(); go("style"); }
+    if (a === "edit" || a === "dup"){ await setKV("styleView", o.view === "collage" ? "collage" : null); S.b = { id: a==="edit"?o.id:null, name: a==="edit"?o.name:"", layers:o.layers.map(l=>({...l})), sel:-1, dirty:a==="dup" }; closeSheet(); go("style"); }
     if (a === "del"){ closeSheet(); if (!await ask(t("lookDel"), t("sure"), true)) return; await dbDel("outfits", o.id); S.outfits = S.outfits.filter(x => x.id !== o.id);
       for (const tr of S.trips){ let ch=false; for (const d of tr.days){ const n = d.looks.length; d.looks = d.looks.filter(x => x !== o.id); if (d.looks.length !== n) ch = true; } if (ch) await dbPut("trips", tr); }
       if (S.b.id === o.id) S.b.id = null; toast(t("deleted")); render(); }
