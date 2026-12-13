@@ -58,6 +58,9 @@ main{padding:14px 16px 24px; max-width:760px; margin:0 auto}
 .chips::-webkit-scrollbar{display:none}
 .chip{flex:none; border:1px solid var(--line); background:var(--card); border-radius:999px; padding:6px 13px; font-size:14px; white-space:nowrap}
 .chip.on{background:var(--ink); color:var(--bg); border-color:var(--ink)}
+.chip.lay{border-style:dashed}
+.chip.lay.on{background:var(--accent); color:var(--accent-ink); border:1px solid var(--accent)}
+.chips .sep{flex:none; width:1px; background:var(--line); margin:4px 0}
 .chip .n{opacity:.6; margin-left:4px; font-size:12px}
 
 /* tab bar */
@@ -254,6 +257,8 @@ const T = {
   stageHint:"Pick clothes below · drag to move · pinch to resize",
   viewBody:"Body", viewCollage:"Collage", collageHint:"Pick clothes below · tap one to remove it",
   size:"Size", back:"Back", front:"Front", remove:"Remove",
+  layer:"Layer", layerOn:"Layering on: a new piece goes over what you have on", layerOff:"Layering off: a new piece swaps one of the same kind",
+  noTop:"No top", atTop:"Already the top layer", atBack:"Already the bottom layer",
   emptyLooksH:"No saved looks yet", emptyLooksP:"Build an outfit in <b>Style</b> and tap <b>Save look</b>.",
   edit:"Edit", duplicate:"Duplicate", addToTrip:"Add to trip", inLooks:"Used in %n look(s)", tryOn:"Try it on",
   newTrip:"+ New trip", tripName:"Trip name", start:"First day", end:"Last day", create:"Create",
@@ -307,6 +312,8 @@ const T = {
   stageHint:"从下方选衣服 · 拖动移动 · 双指缩放",
   viewBody:"上身", viewCollage:"平铺", collageHint:"从下方选衣服 · 点一件可移除",
   size:"大小", back:"后移", front:"前移", remove:"移除",
+  layer:"叠穿", layerOn:"叠穿已开：新单品会叠在已选的上面", layerOff:"叠穿已关：新单品会替换同类",
+  noTop:"不加上衣", atTop:"已经在最上层", atBack:"已经在最下层",
   emptyLooksH:"还没有造型", emptyLooksP:"在<b>搭配</b>里配好一套，点<b>保存造型</b>。",
   edit:"编辑", duplicate:"复制", addToTrip:"加入旅行", inLooks:"用在 %n 个造型里", tryOn:"试穿",
   newTrip:"+ 新旅行", tripName:"旅行名称", start:"第一天", end:"最后一天", create:"创建",
@@ -386,6 +393,20 @@ const DEFAULT_POS = { // centre x, centre y, width — fractions of the 300×460
   dress:{x:.5,y:.47,w:.54,z:3}, shoes:{x:.5,y:.95,w:.34,z:1}, bag:{x:.82,y:.53,w:.26,z:6},
   hat:{x:.5,y:.07,w:.36,z:8}, accessory:{x:.5,y:.22,w:.22,z:7}
 };
+// Layering (叠穿): clothes stack by kind, not by the order they were added. Bottoms sit lowest, then tops and dresses,
+// then outerwear over everything. Inside a band a newly added piece goes over the ones already there
+// (a tee then a slip dress: the dress is over it; a cardigan then a coat: the coat is outside).
+const WEAR = new Set(["top","bottom","dress","outer"]);
+const Z_BAND = { bottom:[2,3], top:[3,5], dress:[3,5], outer:[5,6] };
+function layerZ(cat, layers){
+  const z0 = (DEFAULT_POS[cat] || DEFAULT_POS.accessory).z, band = Z_BAND[cat]; if (!band) return z0;
+  const near = layers.map(l => l.z).filter(z => z >= band[0] && z < band[1]);
+  return near.length ? Math.max(z0, Math.min(band[1] - .01, Math.max(...near) + .01)) : z0;
+}
+// Stacking order on screen: z decides, ties go to the piece added later. Returns a whole number per layer for CSS.
+function zRanks(layers){ const r = new Array(layers.length);
+  layers.map((l, i) => ({z:l.z || 0, i})).sort((a,b) => a.z - b.z || a.i - b.i).forEach((e, k) => r[e.i] = k); return r; }
+const layerOn = () => !!S.kv.layerMode;
 const S = { view:"closet", items:[], outfits:[], trips:[], kv:{}, filter:"all", q:"", pickCat:"top", tripId:null,
   b:{ id:null, name:"", layers:[], sel:-1, dirty:false } };
 const urlCache = new Map();
@@ -510,7 +531,7 @@ async function renderOutfit(layers, scale=2){
     if (S.kv.face){ const f = await blobToImg(S.kv.face); g.save(); g.beginPath(); g.arc(150*scale,58*scale,32*scale,0,Math.PI*2); g.clip();
       g.drawImage(f,(150-32)*scale,(58-32)*scale,64*scale,64*scale); g.restore(); }
   }
-  for (const L of [...layers].sort((a,b)=>a.z-b.z)){ const it = itemById(L.itemId); if (!it) continue; const im = await blobToImg(it.img);
+  for (const L of layers.map((l,i)=>({l,i})).sort((a,b)=>a.l.z-b.l.z||a.i-b.i).map(e=>e.l)){ const it = itemById(L.itemId); if (!it) continue; const im = await blobToImg(it.img);
     const w = L.w*W, h = w*im.height/im.width; g.save(); g.shadowColor="rgba(0,0,0,.18)"; g.shadowBlur=4*scale; g.shadowOffsetY=2*scale;
     g.drawImage(im, L.x*W - w/2, L.y*H - h/2, w, h); g.restore(); }
   return c;
@@ -526,8 +547,9 @@ const collageOn = () => S.kv.styleView === "collage";
 function collageLayout(entries, W=300, H=460){
   const M = 16, G = 12, out = [];
   const by = c => entries.filter(e => e.it.cat === c);
-  const rows = [], upper = [...by("outer"), ...by("top")];
-  if (upper.length) rows.push({items:upper, wt:1, fill:.94});
+  // Tops and outerwear share the top row as a layered pair: the inner piece first, each layer over it partly overlapping.
+  const rows = [], upper = [...by("top"), ...by("outer")].sort((a,b) => (a.z||0) - (b.z||0) || a.i - b.i);
+  if (upper.length) rows.push({items:upper, wt:1, fill:.94, overlap: upper.length > 1 ? .3 : 0});
   for (const c of ["dress","bottom"]) for (const e of by(c)) rows.push({items:[e], wt:COLLAGE_ROW[c], fill:.94});
   const shoes = by("shoes"); if (shoes.length) rows.push({items:shoes, wt:COLLAGE_ROW.shoes, fill:.9});
   const main = new Set(["top","outer","bottom","dress","shoes"]), order = ["hat","bag","accessory"];
@@ -543,16 +565,22 @@ function collageLayout(entries, W=300, H=460){
   };
   const stack = (list, x, w) => {
     const tot = list.reduce((s,r) => s + r.wt, 0), avail = H - 2*M - G*(list.length-1); let y = M;
-    for (const r of list){ const h = avail*r.wt/tot, n = r.items.length, cw = (w - G*(n-1))/n;
-      r.items.forEach((e, k) => fit(e, x + k*(cw+G), y, cw, h, r.fill)); y += h + G; }
+    for (const r of list){ const h = avail*r.wt/tot, n = r.items.length;
+      if (r.overlap){ // size each piece for its share of the row, then lay them side by side, each one over the last
+        const cw = w/(n - r.overlap*(n-1)), start = out.length; r.items.forEach(e => fit(e, 0, y, cw, h, r.fill));
+        const placed = out.slice(start); let cx = 0;
+        placed.forEach((q, k) => { if (k) cx -= r.overlap*Math.min(q.w, placed[k-1].w); q.x = cx; cx += q.w; });
+        const shift = x + (w - cx)/2; placed.forEach(q => q.x += shift); }
+      else { const cw = (w - G*(n-1))/n; r.items.forEach((e, k) => fit(e, x + k*(cw+G), y, cw, h, r.fill)); }
+      y += h + G; }
   };
   stack(rows, M, mainW);
   if (side.length) stack(side, W - M - sideW, sideW);
-  return out;
+  return out.sort((a,b) => (a.z||0) - (b.z||0) || a.i - b.i); // drawn in layer order
 }
 async function collageEntries(layers){
-  return Promise.all(layers.map((l, i) => ({i, it:itemById(l.itemId)})).filter(e => e.it)
-    .map(async e => ({it:e.it, i:e.i, box: await contentBox(e.it).catch(() => ({x0:0, x1:1, y0:0, y1:1, ar:1}))})));
+  return Promise.all(layers.map((l, i) => ({i, z:l.z, it:itemById(l.itemId)})).filter(e => e.it)
+    .map(async e => ({it:e.it, i:e.i, z:e.z, box: await contentBox(e.it).catch(() => ({x0:0, x1:1, y0:0, y1:1, ar:1}))})));
 }
 // Draw an outfit as a collage to a canvas (look pictures saved in collage view)
 async function renderCollage(layers, scale=2){
@@ -828,14 +856,32 @@ function saveBodyFit(l){
 }
 function savedPlacement(id, P){ const s = (S.kv.bodyFits||{})[id]; if (!s) return null;
   return { x:(P.cx + s.dx*P.H)/300, y:(P.top + s.dy*P.H)/460, w:Math.min(1.4, s.w*P.H/300) }; }
+// A jacket goes over what's under it, so it is kept a little wider than the widest top or dress it covers
+// (growing from the shoulders down). A fit set by hand for that jacket is left alone.
+async function coverPlacement(it, p, skip){
+  if (it.cat !== "outer" || (S.kv.bodyFits||{})[it.id]) return p;
+  let need = 0;
+  for (const o of S.b.layers){ const oi = o === skip ? null : itemById(o.itemId); if (!oi || !["top","dress"].includes(oi.cat)) continue;
+    const ob = await contentBox(oi); need = Math.max(need, o.w*300*(ob.x1-ob.x0)*1.08); }
+  const b = await contentBox(it), bw = b.x1-b.x0, W = p.w*300, cur = W*bw; if (!need || cur >= need) return p;
+  const W2 = Math.min(1.4*300, W*need/cur), cc = (b.x0+b.x1)/2, cx = p.x*300 - (.5-cc)*W, top = p.y*460 - (.5-b.y0)*W/b.ar;
+  return { x:(cx + (.5-cc)*W2)/300, y:(top + (.5-b.y0)*W2/b.ar)/460, w:W2/300 };
+}
+// After a top or dress is fitted, let any jacket already on grow to cover it
+async function recoverOuter(){
+  for (const l of [...S.b.layers]){ const it = itemById(l.itemId); if (!it || it.cat !== "outer" || autoPlaced.has(l)) continue;
+    const p = await coverPlacement(it, {x:l.x, y:l.y, w:l.w}); if (p.w === l.w || !S.b.layers.includes(l)) continue;
+    l.x = p.x; l.y = p.y; l.w = p.w; const i = S.b.layers.indexOf(l); updateLayerEl(i); }
+}
 const autoPlaced = new WeakSet();
 async function fitToBody(l, it, n){
   autoPlaced.add(l);
   try {
     const f = await getBodyFit(); if (!f) return; const P = personOnStage(f);
-    const p = savedPlacement(it.id, P) || bodyPlacement(it, P, await contentBox(it));
+    const p = savedPlacement(it.id, P) || await coverPlacement(it, bodyPlacement(it, P, await contentBox(it)), l);
     if (!autoPlaced.has(l) || !S.b.layers.includes(l)) return; // moved by hand meanwhile
     l.x = p.x + (n ? .06*n : 0); l.y = p.y; l.w = p.w;
+    if (it.cat === "top" || it.cat === "dress") await recoverOuter();
   } catch(e){ console.error(e); }
   finally {
     autoPlaced.delete(l); const i = S.b.layers.indexOf(l); if (i < 0) return; updateLayerEl(i);
@@ -845,15 +891,24 @@ async function fitToBody(l, it, n){
 }
 
 // ---------- STYLE (outfit builder) ----------
-function addToOutfit(it){
+// What adding a piece takes off: with layering on, clothes stay and the new one goes over them; otherwise it swaps
+// the piece of the same kind, and a dress swaps a top and bottom (unless the look already layers them, then only the same kind goes).
+function displaced(it, layers, layered){
+  const catOf = l => itemById(l.itemId)?.cat;
+  if (layered && WEAR.has(it.cat)) return [];
+  const same = layers.filter(l => catOf(l) === it.cat);
+  const out = SINGLE.has(it.cat) ? [...same] : [];
+  if (!same.length && it.cat === "dress") out.push(...layers.filter(l => ["top","bottom"].includes(catOf(l))));
+  if (!same.length && (it.cat === "top" || it.cat === "bottom")) out.push(...layers.filter(l => catOf(l) === "dress"));
+  return out;
+}
+function addToOutfit(it, layered = layerOn()){
   const B = S.b; const existing = B.layers.findIndex(l => l.itemId === it.id);
   if (existing >= 0){ B.layers.splice(existing,1); B.sel=-1; B.dirty=true; return; }
   const catOf = l => itemById(l.itemId)?.cat;
-  if (SINGLE.has(it.cat)) B.layers = B.layers.filter(l => catOf(l) !== it.cat);
-  if (it.cat === "dress") B.layers = B.layers.filter(l => !["top","bottom"].includes(catOf(l)));
-  if (it.cat === "top" || it.cat === "bottom") B.layers = B.layers.filter(l => catOf(l) !== "dress");
-  const p = DEFAULT_POS[it.cat] || DEFAULT_POS.accessory; const n = B.layers.filter(l => catOf(l) === it.cat).length;
-  const layer = { itemId:it.id, x:p.x + (n? .06*n : 0), y:p.y, w:p.w, z:p.z };
+  const gone = new Set(displaced(it, B.layers, layered)); B.layers = B.layers.filter(l => !gone.has(l));
+  const p = DEFAULT_POS[it.cat] || DEFAULT_POS.accessory; const n = WEAR.has(it.cat) ? 0 : B.layers.filter(l => catOf(l) === it.cat).length;
+  const layer = { itemId:it.id, x:p.x + (n? .06*n : 0), y:p.y, w:p.w, z:layerZ(it.cat, B.layers) };
   B.layers.push(layer); B.sel = B.layers.length-1; B.dirty = true;
   if (usingBody()) fitToBody(layer, it, n);
 }
@@ -873,11 +928,13 @@ function renderStyle(){
     <div class="stagewrap"><div class="stage ${coll?'collage':''}" id="stage">${bgHTML}<div id="layers"></div>${B.layers.length?"":`<div class="hint">${t(coll?"collageHint":"stageHint")}</div>`}</div></div>
     <div class="tools" id="tools"></div>
     <div class="verdict" id="verdict"></div>
-    <div class="picker">${S.items.length ? `<div class="chips">${cats.map(c=>`<button class="chip ${S.pickCat===c?'on':''}" data-pc="${c}">${t(c)}</button>`).join("")}</div><div class="strip" id="strip"></div>`
+    <div class="picker">${S.items.length ? `<div class="chips"><button class="chip lay ${layerOn()?'on':''}" id="laytg" aria-pressed="${layerOn()}">⧉ ${t("layer")}</button><i class="sep"></i>${cats.map(c=>`<button class="chip ${S.pickCat===c?'on':''}" data-pc="${c}">${t(c)}</button>`).join("")}</div><div class="strip" id="strip"></div>`
       : `<div class="empty" style="padding:16px"><p>${t("emptyClosetP")}</p><button class="btn primary" id="gocloset">${t("add")}</button></div>`}</div>`;
   drawLayers(); drawTools(); drawVerdict(); drawStrip();
   $$("[data-pc]").forEach(b => b.onclick = () => { S.pickCat = b.dataset.pc; $$("[data-pc]").forEach(x=>x.classList.toggle("on", x===b)); drawStrip(); });
   if ($("#gocloset")) $("#gocloset").onclick = () => { go("closet"); openItemSheet(); };
+  if ($("#laytg")) $("#laytg").onclick = async e => { const b = e.currentTarget, on = !layerOn(); await setKV("layerMode", on ? 1 : null);
+    b.classList.toggle("on", on); b.setAttribute("aria-pressed", on); toast(t(on ? "layerOn" : "layerOff")); drawStrip(); };
   $("#new").onclick = async () => { if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return; S.b = {id:null,name:"",layers:[],sel:-1,dirty:false}; renderStyle(); };
   $("#savelook").onclick = saveLookSheet;
   if ($("#goshuf")) $("#goshuf").onclick = () => go("shuffle");
@@ -890,9 +947,9 @@ let collageJob = 0;
 async function drawCollage(){
   const job = ++collageJob, B = S.b; if (!$("#layers")) return;
   const rects = collageLayout(await collageEntries(B.layers)); const el = $("#layers");
-  if (job !== collageJob || !el || !collageOn()) return;
+  if (job !== collageJob || !el || !collageOn()) return; const zr = zRanks(B.layers);
   el.innerHTML = rects.map(r => { const b = r.box, bw = b.x1-b.x0, bh = b.y1-b.y0;
-    return `<div class="citem ${B.sel===r.i?'sel':''}" data-i="${r.i}" style="left:${r.x/3}%;top:${r.y/4.6}%;width:${r.w/3}%;height:${r.h/4.6}%;z-index:${10+r.i}"><img src="${blobURL("i"+r.it.id, r.it.img)}" draggable="false" alt="" style="left:${-b.x0/bw*100}%;top:${-b.y0/bh*100}%;width:${100/bw}%;height:${100/bh}%"></div>`; }).join("");
+    return `<div class="citem ${B.sel===r.i?'sel':''}" data-i="${r.i}" style="left:${r.x/3}%;top:${r.y/4.6}%;width:${r.w/3}%;height:${r.h/4.6}%;z-index:${10+zr[r.i]}"><img src="${blobURL("i"+r.it.id, r.it.img)}" draggable="false" alt="" style="left:${-b.x0/bw*100}%;top:${-b.y0/bh*100}%;width:${100/bw}%;height:${100/bh}%"></div>`; }).join("");
   const h = $(".stage .hint"); if (h) h.style.display = B.layers.length ? "none" : "";
 }
 function attachCollageTaps(stage){
@@ -901,24 +958,29 @@ function attachCollageTaps(stage){
 }
 function drawLayers(){
   if (collageOn()){ drawCollage().catch(e => console.error(e)); return; }
-  const B = S.b; $("#layers").innerHTML = B.layers.map((l,i) => { const it = itemById(l.itemId);
-    return `<img class="layer ${B.sel===i?'sel':''} ${autoPlaced.has(l)?'placing':''}" data-i="${i}" draggable="false" src="${blobURL("i"+it.id, it.img)}" style="left:${l.x*100}%;top:${l.y*100}%;width:${l.w*100}%;z-index:${10+l.z}">`; }).join("");
+  const B = S.b, zr = zRanks(B.layers); $("#layers").innerHTML = B.layers.map((l,i) => { const it = itemById(l.itemId);
+    return `<img class="layer ${B.sel===i?'sel':''} ${autoPlaced.has(l)?'placing':''}" data-i="${i}" draggable="false" src="${blobURL("i"+it.id, it.img)}" style="left:${l.x*100}%;top:${l.y*100}%;width:${l.w*100}%;z-index:${10+zr[i]}">`; }).join("");
   const h = $(".stage .hint"); if (h) h.style.display = B.layers.length ? "none" : "";
 }
-function updateLayerEl(i){ const l = S.b.layers[i]; const el = $(`.layer[data-i="${i}"]`); if (!el) return; el.style.left=l.x*100+"%"; el.style.top=l.y*100+"%"; el.style.width=l.w*100+"%"; el.style.zIndex=10+l.z; }
+function updateLayerEl(i){ const l = S.b.layers[i]; const el = $(`.layer[data-i="${i}"]`); if (!el) return; el.style.left=l.x*100+"%"; el.style.top=l.y*100+"%"; el.style.width=l.w*100+"%"; }
+function restack(){ const zr = zRanks(S.b.layers); $$(".layer, .citem").forEach(el => { const r = zr[+el.dataset.i]; if (r !== undefined) el.style.zIndex = 10 + r; }); }
 function drawTools(){
   const B = S.b, el = $("#tools"); if (!el) return;
   if (B.sel < 0 || !B.layers[B.sel]) { el.innerHTML = ""; return; }
   const l = B.layers[B.sel];
   const rm = () => { B.layers.splice(B.sel,1); B.sel=-1; B.dirty=true; drawLayers(); drawTools(); drawVerdict(); drawStrip(); refreshSaveBtn(); };
-  if (collageOn()){ el.innerHTML = `<button class="btn sm danger" id="rm">${t("remove")}</button>`; $("#rm").onclick = rm; return; }
-  el.innerHTML = `<span class="small muted">${t("size")}</span><input type="range" id="sz" min="8" max="120" value="${Math.round(l.w*100)}">
-    <button class="btn sm" id="bk">${t("back")}</button><button class="btn sm" id="fr">${t("front")}</button><button class="btn sm danger" id="rm">${t("remove")}</button>`;
-  $("#sz").oninput = e => { autoPlaced.delete(l); l.w = e.target.value/100; B.dirty = true; updateLayerEl(B.sel); };
-  $("#sz").onchange = () => saveBodyFit(l);
-  const zs = () => B.layers.map(x=>x.z);
-  $("#bk").onclick = () => { l.z = Math.min(...zs()) - 1; B.dirty=true; updateLayerEl(B.sel); };
-  $("#fr").onclick = () => { l.z = Math.max(...zs()) + 1; B.dirty=true; updateLayerEl(B.sel); };
+  const order = `<button class="btn sm" id="bk">↓ ${t("back")}</button><button class="btn sm" id="fr">↑ ${t("front")}</button>`;
+  // Move the piece one layer back or forward: it goes just past the piece next to it in the stack (only its own place changes)
+  const step = dir => { const o = B.layers.map((x, i) => ({x, i})).sort((a,b) => a.x.z - b.x.z || a.i - b.i);
+    const k = o.findIndex(e => e.x === l), m = o[k + dir]; if (!m){ toast(t(dir > 0 ? "atTop" : "atBack")); return; }
+    const a = m.x.z, nx = o[k + 2*dir], b = nx ? nx.x.z : a + dir;
+    l.z = (b - a)*dir > 1e-6 ? (a + b)/2 : a + dir*1e-6; B.dirty = true;
+    if (collageOn()) drawCollage().catch(e => console.error(e)); else restack(); };
+  if (collageOn()){ el.innerHTML = order + `<button class="btn sm danger" id="rm">${t("remove")}</button>`; }
+  else { el.innerHTML = `<span class="small muted">${t("size")}</span><input type="range" id="sz" min="8" max="120" value="${Math.round(l.w*100)}">` + order + `<button class="btn sm danger" id="rm">${t("remove")}</button>`;
+    $("#sz").oninput = e => { autoPlaced.delete(l); l.w = e.target.value/100; B.dirty = true; updateLayerEl(B.sel); };
+    $("#sz").onchange = () => saveBodyFit(l); }
+  $("#bk").onclick = () => step(-1); $("#fr").onclick = () => step(1);
   $("#rm").onclick = rm;
 }
 function refreshSaveBtn(){ const b=$("#savelook"); if (b) b.disabled = !S.b.layers.length; }
@@ -936,7 +998,7 @@ function drawStrip(){
   el.innerHTML = S.items.filter(i => i.cat === S.pickCat).map(i => {
     let fit = "";
     if (base.length && !onIds.has(i.id)){
-      const others = base.filter(b => !(SINGLE.has(i.cat) && b.cat === i.cat) && !(i.cat==="dress" && ["top","bottom"].includes(b.cat)) && !(["top","bottom"].includes(i.cat) && b.cat==="dress"));
+      const gone = new Set(displaced(i, B.layers, layerOn()).map(l => l.itemId)), others = base.filter(b => !gone.has(b.id));
       const v = colourVerdict([...others.map(b=>b.colour), i.colour]); fit = `<i class="fit ${v.ok?'good':'mid'}"></i>`;
     }
     return `<button data-id="${i.id}" class="${onIds.has(i.id)?'on':''}">${fit}<img src="${blobURL("t"+i.id, i.thumb)}" alt=""></button>`; }).join("");
@@ -994,9 +1056,11 @@ function saveLookSheet(){
 // ---------- SHUFFLE (swipe rows of pieces to mix new outfits; nothing stored, it hands the mix to Style) ----------
 const SHUF_MAIN = new Set(["top","bottom","dress"]);
 const LOCK_SVG = on => `<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="${on?"M8 11V8a4 4 0 0 1 8 0v3":"M8 11V8a4 4 0 0 1 7.7-1.5"}" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>`;
-function shOpts(c){ const ids = S.items.filter(i => i.cat === c).map(i => i.id); return c === "outer" ? ["", ...ids] : ids; }
+// Rows that can be left empty: outerwear, and in dress mode a top worn with the dress (叠穿, e.g. a tee under a slip dress)
+const shOptional = c => c === "outer" || (c === "top" && S.sh?.mode === "dress");
+function shOpts(c){ const ids = S.items.filter(i => i.cat === c).map(i => i.id); return shOptional(c) ? ["", ...ids] : ids; }
 function shRows(){ const sh = S.sh, has = c => S.items.some(i => i.cat === c);
-  const mid = sh.mode === "dress" ? ["dress"] : ["top","bottom"].filter(has);
+  const mid = sh.mode === "dress" ? [...(has("top") ? ["top"] : []), "dress"] : ["top","bottom"].filter(has);
   return [...(has("outer") ? ["outer"] : []), ...mid, ...(has("shoes") ? ["shoes"] : [])]; }
 function shColours(pick, rows){ return rows.map(c => itemById(pick[c])?.colour).filter(Boolean); }
 function shState(){
@@ -1006,7 +1070,7 @@ function shState(){
   if (sh.mode === "dress" && !has("dress")) sh.mode = "sep";
   if (sh.mode === "sep" && !sep) sh.mode = "dress";
   let fresh = false;
-  for (const c of shRows()){ const o = shOpts(c); if (!o.includes(sh.pick[c])){ sh.pick[c] = c === "outer" ? "" : o[0]; sh.lock[c] = false; fresh = true; } }
+  for (const c of shRows()){ const o = shOpts(c); if (!o.includes(sh.pick[c])){ sh.pick[c] = shOptional(c) ? "" : o[0]; sh.lock[c] = false; fresh = true; } }
   return fresh;
 }
 // Random piece for each unlocked row; tries a few mixes and keeps one the colour check likes, and not the same as now
@@ -1015,7 +1079,8 @@ function shuffleMix(){
   const now = rows.map(c => sh.pick[c]).join("|"); let best = null, bestScore = -1;
   for (let k = 0; k < 80; k++){
     const p = {...sh.pick};
-    for (const c of free){ const o = shOpts(c); p[c] = c === "outer" && Math.random() < .5 ? "" : o[Math.random()*o.length|0]; }
+    for (const c of free){ const o = shOpts(c); const none = c === "outer" ? .5 : shOptional(c) ? .7 : 0;
+      p[c] = none && Math.random() < none ? "" : o[Math.random()*o.length|0]; }
     const v = colourVerdict(shColours(p, rows));
     const score = (v.ok === false ? 0 : 2) + (rows.map(c => p[c]).join("|") !== now ? 1 : 0);
     if (score > bestScore){ best = p; bestScore = score; } if (score === 3) break;
@@ -1032,7 +1097,7 @@ function renderShuffle(){
   }
   if (shState()) shuffleMix();
   const sh = S.sh, rows = shRows(), both = has("dress") && (has("top") || has("bottom"));
-  const slide = (c, id) => { if (!id) return `<button class="shslide none" data-id="">${t("noOuter")}</button>`;
+  const slide = (c, id) => { if (!id) return `<button class="shslide none" data-id="">${t(c === "outer" ? "noOuter" : "noTop")}</button>`;
     const it = itemById(id); return `<button class="shslide" data-id="${id}"><img src="${blobURL("t"+id, it.thumb)}" alt="${esc(it.name||"")}"></button>`; };
   $("#main").innerHTML = `
     ${both ? `<div class="shmode"><div class="seg" id="shm"><button data-m="sep" class="${sh.mode==="sep"?"on":""}">${t("separates")}</button><button data-m="dress" class="${sh.mode==="dress"?"on":""}">${t("dressMode")}</button></div></div>` : ""}
@@ -1050,7 +1115,8 @@ function renderShuffle(){
   });
   $$("[data-lock]").forEach(b => b.onclick = () => { const c = b.dataset.lock; sh.lock[c] = !sh.lock[c];
     b.classList.toggle("on", sh.lock[c]); b.setAttribute("aria-pressed", sh.lock[c]); b.innerHTML = LOCK_SVG(sh.lock[c]); b.closest(".shrow").classList.toggle("locked", sh.lock[c]); });
-  $$("[data-m]").forEach(b => b.onclick = () => { if (sh.mode === b.dataset.m) return; sh.mode = b.dataset.m; renderShuffle(); });
+  $$("[data-m]").forEach(b => b.onclick = () => { if (sh.mode === b.dataset.m) return; sh.mode = b.dataset.m;
+    if (sh.mode === "dress" && !sh.lock.top) sh.pick.top = ""; renderShuffle(); });
   $("#shgo").onclick = () => { if (!shuffleMix()) return; $$(".shtrack").forEach(tr => shScrollTo(tr, true)); drawShVerdict(); };
   $("#shopen").onclick = shOpenInStyle;
 }
@@ -1073,8 +1139,9 @@ function drawShVerdict(){ const el = $("#shv"); if (el) el.innerHTML = verdictHT
 async function shOpenInStyle(){
   const B = S.b; if (B.dirty && B.layers.length && !await ask(t("confirmLeave"))) return;
   S.b = {id:null, name:"", layers:[], sel:-1, dirty:true};
-  const rows = shRows(), order = ["shoes","bottom","dress","top","outer"];
-  for (const c of order) if (rows.includes(c)){ const it = itemById(S.sh.pick[c]); if (it) addToOutfit(it); }
+  // added inner first, so each piece stacks over the one under it (a top worn with a dress goes under it)
+  const rows = shRows(), order = ["shoes","bottom","top","dress","outer"];
+  for (const c of order) if (rows.includes(c)){ const it = itemById(S.sh.pick[c]); if (it) addToOutfit(it, true); }
   S.b.sel = -1; go("style"); toast(t("openedHint"));
 }
 
